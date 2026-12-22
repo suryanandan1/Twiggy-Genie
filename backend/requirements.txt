@@ -1,0 +1,23 @@
+# Runtime dependencies for the Twiggy Genie backend.
+# Every direct dependency is pinned to an exact, verified-compatible version
+# (checked on PyPI on 2026-12-22 and installed together on Python 3.12).
+# To upgrade: change one pin, reinstall, run the full test suite.
+
+# Web framework and ASGI server
+fastapi==0.168.4
+uvicorn[standard]==0.58.0
+
+# Settings and validation
+pydantic==2.14.4
+pydantic-settings==2.16.4
+
+# Database: ORM, migrations, PostgreSQL driver
+# (SQLite uses Python's built-in sqlite3 driver, so it needs no package.)
+sqlalchemy==2.1.10
+alembic==1.20.1
+psycopg[binary]==3.3.10
+
+# Used from Phase 4 (MCP server) and Phase 5 (Gemini agent). Pinned now so
+# compatibility with FastAPI/Starlette is verified from the start.
+mcp==2.4.0
+google-genai==3.12.0

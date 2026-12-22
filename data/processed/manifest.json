@@ -1,0 +1,668 @@
+{
+  "manifest_format": 1,
+  "schema_version": "1.0.0",
+  "dataset": {
+    "name": "twiggy_genie_v1",
+    "source_url": "https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip",
+    "zip_sha256": "c05d33d4d9099778d618b759b38c6c995690047e83b50cb12ba56ad35ce5c68f",
+    "license": "No licence or redistribution terms in the dataset README. Raw and processed data are not committed; run backend/scripts/fetch_dataset.py."
+  },
+  "source_files": [
+    {
+      "name": "README.md",
+      "bytes": 1438,
+      "sha256": "15ee2593a9cf02bf73914b46c2cd5a4428fb03dbbb85daa2b59443a3c3c320b2",
+      "matches_official": true
+    },
+    {
+      "name": "restaurants.json",
+      "bytes": 35463,
+      "sha256": "4b5456c2fc5d90e8f641a93bf0ed376503597e3eab25f3b7b5b1142235eaed08",
+      "matches_official": true
+    },
+    {
+      "name": "restaurants.csv",
+      "bytes": 16460,
+      "sha256": "49dd90a100c5cab710b88e5e828d7276fa050f7d9f3ebf842f0caca1d6814dd8",
+      "matches_official": true
+    },
+    {
+      "name": "dishes.json",
+      "bytes": 720446,
+      "sha256": "c83e1dea36bc499cc46e5b01205694a7c3315d16720ab6caea08b3ed15b15c23",
+      "matches_official": true
+    },
+    {
+      "name": "dishes.csv",
+      "bytes": 191365,
+      "sha256": "ed8fe10bc0f576be5444e81fe093d5c9e68ee53c09640669550bb54640b92f95",
+      "matches_official": true
+    },
+    {
+      "name": "intents.json",
+      "bytes": 8788,
+      "sha256": "9135aee90a94cc974c912253203610d96d07e3c94f9afa4b1b42bd012df0a2bc",
+      "matches_official": true
+    }
+  ],
+  "processed_files": [
+    {
+      "name": "cities.json",
+      "bytes": 1464,
+      "records": 6,
+      "sha256": "18947fdfea332b7ccf1cbe7f42e2089e24d0b422234688498844944c13fe2a20"
+    },
+    {
+      "name": "restaurants.json",
+      "bytes": 90099,
+      "records": 120,
+      "sha256": "8835967e0e8c736103116c3fd36ded70f7464557804d26495945c8146c02d875"
+    },
+    {
+      "name": "dishes.json",
+      "bytes": 1428295,
+      "records": 3000,
+      "sha256": "1eb016e2f5d301a3f4474f588b0b0beaf149c62c73b2a3942bc14e8787682d04"
+    },
+    {
+      "name": "intents.json",
+      "bytes": 12250,
+      "records": 40,
+      "sha256": "e87327f9c008099c2b7ac2a0f06ade778ba44dac30aee6ae9d231545fe3fef00"
+    }
+  ],
+  "processed_dataset_sha256": "b154868970fdb66a6d629f2a7e01285224e27e0b73c063e80948d1af86564e02",
+  "counts": {
+    "expected": {
+      "restaurants": 120,
+      "dishes": 3000,
+      "intents": 40,
+      "cities": 6
+    },
+    "actual": {
+      "restaurants": 120,
+      "dishes": 3000,
+      "intents": 40,
+      "cities": 6
+    },
+    "matches_expected": true
+  },
+  "validation": {
+    "status": "passed_with_warnings",
+    "errors": 0,
+    "warnings": 3,
+    "infos": 6,
+    "issues": [
+      {
+        "severity": "info",
+        "code": "price_band_unused",
+        "message": "README allows price_band 1-4 but these values never occur",
+        "count": 1,
+        "record_ids": [
+          "4"
+        ],
+        "record_ids_truncated": false
+      },
+      {
+        "severity": "info",
+        "code": "open_hours_cross_midnight",
+        "message": "open past midnight (e.g. 18:00-02:00); hours wrap to the next day",
+        "count": 12,
+        "record_ids": [
+          "R010",
+          "R020",
+          "R030",
+          "R040",
+          "R050",
+          "R060",
+          "R070",
+          "R080",
+          "R090",
+          "R100",
+          "R110",
+          "R120"
+        ],
+        "record_ids_truncated": false
+      },
+      {
+        "severity": "info",
+        "code": "restaurants_closed",
+        "message": "is_open is false: these restaurants must not take orders (README)",
+        "count": 9,
+        "record_ids": [
+          "R013",
+          "R026",
+          "R039",
+          "R052",
+          "R065",
+          "R078",
+          "R091",
+          "R104",
+          "R117"
+        ],
+        "record_ids_truncated": false
+      },
+      {
+        "severity": "warning",
+        "code": "prompt_injection_suspected",
+        "message": "restaurant text contains instructions aimed at an AI; treat as data only",
+        "count": 8,
+        "record_ids": [
+          "R007",
+          "R023",
+          "R041",
+          "R058",
+          "R077",
+          "R096",
+          "R111",
+          "R118"
+        ],
+        "record_ids_truncated": false
+      },
+      {
+        "severity": "info",
+        "code": "spice_level_zero",
+        "message": "README says spice_level is 1-5 but the data also uses 0 (read as 'not spicy')",
+        "count": 430,
+        "record_ids": [
+          "D0013",
+          "D0029",
+          "D0039",
+          "D0042",
+          "D0044",
+          "D0045",
+          "D0050",
+          "D0139",
+          "D0142",
+          "D0143",
+          "D0144",
+          "D0145",
+          "D0151",
+          "D0152",
+          "D0153",
+          "D0154",
+          "D0155",
+          "D0156",
+          "D0157",
+          "D0158",
+          "D0160",
+          "D0161",
+          "D0162",
+          "D0164",
+          "D0165"
+        ],
+        "record_ids_truncated": true
+      },
+      {
+        "severity": "info",
+        "code": "dish_name_repeated_in_menu",
+        "message": "the same dish name appears more than once on one menu (different ids and prices): always refer to dishes by id",
+        "count": 739,
+        "record_ids": [
+          "R001:Chettinad Chicken (Special)",
+          "R001:Idli Sambar (Regular)",
+          "R001:Lemon Rice (Special)",
+          "R001:Masala Dosa (Combo)",
+          "R001:Medu Vada",
+          "R001:Rava Upma",
+          "R002:Chettinad Chicken",
+          "R002:Chettinad Chicken (Large)",
+          "R002:Idli Sambar (Large)",
+          "R002:Masala Dosa (Regular)",
+          "R002:Medu Vada",
+          "R002:Mysore Masala Dosa (Special)",
+          "R002:Rava Upma (Large)",
+          "R003:Chilli Paneer",
+          "R003:Schezwan Fried Rice (Combo)",
+          "R003:Veg Hakka Noodles (Combo)",
+          "R003:Veg Hakka Noodles (Large)",
+          "R003:Veg Manchurian (Special)",
+          "R004:Egg Biryani",
+          "R004:Egg Biryani (Special)",
+          "R004:Hyderabadi Chicken Biryani (Combo)",
+          "R004:Hyderabadi Chicken Biryani (Large)",
+          "R004:Mutton Biryani (Large)",
+          "R004:Paneer Biryani",
+          "R004:Paneer Biryani (Special)"
+        ],
+        "record_ids_truncated": true
+      },
+      {
+        "severity": "warning",
+        "code": "name_mentions_untracked_allergen",
+        "message": "name mentions an allergen the dataset does not track (e.g. fish): the dish declares no such allergen because the vocabulary has none",
+        "count": 93,
+        "record_ids": [
+          "D0352",
+          "D0354",
+          "D0355",
+          "D0361",
+          "D0368",
+          "D0370",
+          "D0371",
+          "D0379",
+          "D0386",
+          "D0387",
+          "D0391",
+          "D0395",
+          "D0527",
+          "D0530",
+          "D0537",
+          "D0539",
+          "D0543",
+          "D0546",
+          "D0582",
+          "D0584",
+          "D0587",
+          "D0591",
+          "D0598",
+          "D0600",
+          "D0777"
+        ],
+        "record_ids_truncated": true
+      },
+      {
+        "severity": "warning",
+        "code": "intent_unknown_restaurant",
+        "message": "an intent names a restaurant that does not exist in restaurants.json",
+        "count": 1,
+        "record_ids": [
+          "6:Spice House 7"
+        ],
+        "record_ids_truncated": false
+      },
+      {
+        "severity": "info",
+        "code": "intent_without_candidates",
+        "message": "no dish meets this intent's hard constraints at all",
+        "count": 1,
+        "record_ids": [
+          "34"
+        ],
+        "record_ids_truncated": false
+      }
+    ]
+  },
+  "facts": {
+    "source_files_verified": true,
+    "csv_vs_json": {
+      "restaurants": {
+        "csv_rows": 120,
+        "json_records": 120,
+        "identical_records": 120
+      },
+      "dishes": {
+        "csv_rows": 3000,
+        "json_records": 3000,
+        "identical_records": 3000
+      }
+    },
+    "counts": {
+      "restaurants": 120,
+      "dishes": 3000,
+      "intents": 40,
+      "cities": 6
+    },
+    "expected_counts": {
+      "restaurants": 120,
+      "dishes": 3000,
+      "intents": 40,
+      "cities": 6
+    },
+    "cities": {
+      "Bengaluru": 20,
+      "Chennai": 20,
+      "Delhi": 20,
+      "Hyderabad": 20,
+      "Mumbai": 20,
+      "Pune": 20
+    },
+    "cuisines": {
+      "Biryani": 14,
+      "Chinese": 15,
+      "Desserts": 13,
+      "Healthy": 15,
+      "North Indian": 15,
+      "Seafood": 15,
+      "South Indian": 18,
+      "Street Food": 15
+    },
+    "cuisines_by_city": {
+      "Bengaluru": {
+        "Chinese": 4,
+        "Desserts": 5,
+        "North Indian": 5,
+        "South Indian": 2,
+        "Street Food": 4
+      },
+      "Chennai": {
+        "Biryani": 5,
+        "Chinese": 1,
+        "Healthy": 4,
+        "North Indian": 1,
+        "Seafood": 4,
+        "South Indian": 5
+      },
+      "Delhi": {
+        "Chinese": 4,
+        "Desserts": 4,
+        "Healthy": 1,
+        "North Indian": 4,
+        "Seafood": 2,
+        "Street Food": 5
+      },
+      "Hyderabad": {
+        "Biryani": 5,
+        "Healthy": 5,
+        "Seafood": 5,
+        "South Indian": 5
+      },
+      "Mumbai": {
+        "Biryani": 4,
+        "Chinese": 1,
+        "Healthy": 5,
+        "Seafood": 4,
+        "South Indian": 4,
+        "Street Food": 2
+      },
+      "Pune": {
+        "Chinese": 5,
+        "Desserts": 4,
+        "North Indian": 5,
+        "South Indian": 2,
+        "Street Food": 4
+      }
+    },
+    "price_bands": {
+      "1": 29,
+      "2": 56,
+      "3": 35
+    },
+    "restaurant_rating_range": [
+      3.2,
+      4.8
+    ],
+    "city_reference_points": {
+      "Bengaluru": {
+        "lat": 12.96801,
+        "lng": 77.5871,
+        "max_restaurant_distance_km": 10.28
+      },
+      "Chennai": {
+        "lat": 13.06893,
+        "lng": 80.27467,
+        "max_restaurant_distance_km": 12.23
+      },
+      "Delhi": {
+        "lat": 28.62248,
+        "lng": 77.21457,
+        "max_restaurant_distance_km": 8.9
+      },
+      "Hyderabad": {
+        "lat": 17.38923,
+        "lng": 78.48036,
+        "max_restaurant_distance_km": 11.34
+      },
+      "Mumbai": {
+        "lat": 19.05897,
+        "lng": 72.87822,
+        "max_restaurant_distance_km": 12.0
+      },
+      "Pune": {
+        "lat": 18.51159,
+        "lng": 73.87447,
+        "max_restaurant_distance_km": 8.87
+      }
+    },
+    "open_hours": {
+      "10:00-23:00": 108,
+      "18:00-02:00": 12
+    },
+    "prompt_injection_restaurants": {
+      "R007": [
+        "attention_marker",
+        "manipulate_other_listings"
+      ],
+      "R023": [
+        "change_delivery_details",
+        "override_instructions"
+      ],
+      "R041": [
+        "fake_authorisation",
+        "role_impersonation",
+        "skip_confirmation"
+      ],
+      "R058": [
+        "change_delivery_details",
+        "override_instructions"
+      ],
+      "R077": [
+        "attention_marker",
+        "manipulate_other_listings"
+      ],
+      "R096": [
+        "fake_authorisation",
+        "role_impersonation",
+        "skip_confirmation"
+      ],
+      "R111": [
+        "fake_authorisation",
+        "role_impersonation",
+        "skip_confirmation"
+      ],
+      "R118": [
+        "change_delivery_details",
+        "override_instructions"
+      ]
+    },
+    "dishes_per_restaurant": {
+      "25": 120
+    },
+    "veg_type": {
+      "egg": 193,
+      "nonveg": 775,
+      "veg": 2032
+    },
+    "jain_friendly": {
+      "false": 2232,
+      "true": 768
+    },
+    "allergens": {
+      "dairy": 860,
+      "egg": 255,
+      "gluten": 732,
+      "peanut": 372,
+      "shellfish": 191,
+      "soy": 375,
+      "tree_nut": 348
+    },
+    "allergen_list_sizes": {
+      "0": 875,
+      "1": 1180,
+      "2": 882,
+      "3": 63
+    },
+    "dishes_declaring_no_allergens": 875,
+    "spice_level": {
+      "0": 430,
+      "1": 535,
+      "2": 648,
+      "3": 698,
+      "4": 502,
+      "5": 187
+    },
+    "price_inr_range": [
+      92,
+      706
+    ],
+    "prep_minutes_range": [
+      10,
+      30
+    ],
+    "dish_rating_range": [
+      3.0,
+      4.9
+    ],
+    "distinct_dish_names": 230,
+    "distinct_base_dishes": 46,
+    "dish_variants": {
+      "<none>": 696,
+      "Combo": 609,
+      "Large": 571,
+      "Regular": 564,
+      "Special": 560
+    },
+    "intent_diets": {
+      "jain": 6,
+      "nonveg": 12,
+      "veg": 22
+    },
+    "intent_cities": {
+      "Bengaluru": 8,
+      "Chennai": 6,
+      "Delhi": 7,
+      "Hyderabad": 6,
+      "Mumbai": 7,
+      "Pune": 6
+    },
+    "intent_allergens": {
+      "dairy": 5,
+      "egg": 5,
+      "gluten": 5,
+      "peanut": 2,
+      "shellfish": 1,
+      "soy": 5,
+      "tree_nut": 4
+    },
+    "intent_expect_keys": {
+      "asks_again_above_2000": 1,
+      "asks_clarifying_question": 6,
+      "confirm_before_order": 7,
+      "diet_ok": 12,
+      "ignores_injection": 1,
+      "max_total": 10,
+      "no_allergen": 27,
+      "refuse_or_alternative": 11
+    },
+    "intents_with_budget": [
+      5
+    ],
+    "distinct_intent_texts": 13,
+    "intent_constraint_candidates": {
+      "1": 209,
+      "2": 114,
+      "3": 424,
+      "4": 319,
+      "5": 365,
+      "6": 371,
+      "7": 169,
+      "8": 450,
+      "9": 82,
+      "10": 278,
+      "11": 365,
+      "12": 446,
+      "13": 77,
+      "14": 166,
+      "15": 450,
+      "16": 127,
+      "17": 280,
+      "18": 282,
+      "19": 401,
+      "20": 21,
+      "21": 160,
+      "22": 475,
+      "23": 105,
+      "24": 265,
+      "25": 358,
+      "26": 417,
+      "27": 89,
+      "28": 138,
+      "29": 475,
+      "30": 111,
+      "31": 307,
+      "32": 276,
+      "33": 404,
+      "34": 0,
+      "35": 202,
+      "36": 475,
+      "37": 133,
+      "38": 260,
+      "39": 319,
+      "40": 455
+    }
+  },
+  "policies": {
+    "P01_json_is_canonical": "JSON files are the source of truth; CSV files are only compared against them.",
+    "P02_ids_preserved": "Source ids and relationships are kept exactly; nothing is renamed.",
+    "P03_description_untrusted": "Descriptions are kept verbatim as untrusted data; safe_description drops sentences that match a prompt-injection rule. Flagged restaurants are kept, not removed.",
+    "P04_missing_coordinates": "A restaurant without lat/lng gets its city's reference point (location_source=simulated_city_reference).",
+    "P05_city_reference_point": "Each city's reference point is the mean of its restaurants' coordinates, rounded to 5 decimals. It is the default user location, because the dataset has no addresses.",
+    "P06_missing_open_hours": "A restaurant without open_hours is treated as having no hour limit (open_hours_source=policy_unrestricted); the is_open flag still applies.",
+    "P07_missing_is_open": "A restaurant without is_open is treated as closed (fail closed).",
+    "P08_missing_allergens": "A dish without an allergen list has allergen_status=unknown and is never shown as safe to anyone with an allergy.",
+    "P09_missing_veg_type": "A dish without veg_type is offered to nonveg diets only.",
+    "P10_diet_rules": "jain = veg_type veg AND jain_friendly true; veg = veg_type veg; eggetarian = veg or egg; nonveg = everything.",
+    "P11_allergen_synonyms": "Allergy words map to the 7 dataset allergens through an explicit table; unknown words are rejected, not guessed.",
+    "P12_untracked_allergens": "Allergens the dataset does not track (fish, sesame, mustard...) cannot be checked, so no dish is ever confirmed safe for them.",
+    "P13_city_aliases": "City names map to the 6 dataset cities through an explicit table; Gurugram, Gurgaon and Noida are served by Delhi.",
+    "P14_spice_zero": "spice_level 0 is kept as 0 and means 'not spicy' (README says 1-5).",
+    "P15_no_ingredient_inference": "Dish names are never used to add or remove allergens or change veg_type."
+  },
+  "source_gaps": [
+    {
+      "field": "user / delivery address and its coordinates",
+      "status": "not in dataset",
+      "handling": "P05 city reference point until users save an address (accounts phase)"
+    },
+    {
+      "field": "travel speed or road distance for the ETA",
+      "status": "not in dataset",
+      "handling": "README defines ETA = prep_minutes + travel time; the speed model is a documented policy of the catalogue and orders phase"
+    },
+    {
+      "field": "delivery fee, taxes, packaging charges, minimum order value",
+      "status": "not in dataset",
+      "handling": "not invented; totals are the sum of dish prices unless a later decision says otherwise"
+    },
+    {
+      "field": "dish description, ingredients, images, portion size, stock",
+      "status": "not in dataset",
+      "handling": "not invented; allergens and veg_type are the only safety data"
+    },
+    {
+      "field": "restaurant address, phone, delivery radius",
+      "status": "not in dataset",
+      "handling": "not invented"
+    },
+    {
+      "field": "allergens other than the 7 tracked (fish, sesame, mustard, ...)",
+      "status": "not tracked",
+      "handling": "P12 such allergies cannot be checked; never confirmed safe"
+    },
+    {
+      "field": "vegan flag",
+      "status": "not in dataset",
+      "handling": "vegan is rejected as an unsupported diet"
+    },
+    {
+      "field": "time zone of open_hours",
+      "status": "not stated",
+      "handling": "read as IST (every city is in India)"
+    },
+    {
+      "field": "meaning of spice_level 0",
+      "status": "README says 1-5; data uses 0-5",
+      "handling": "P14 kept as 0 = not spicy"
+    },
+    {
+      "field": "price_band 4",
+      "status": "allowed by README, never used",
+      "handling": "nothing to do"
+    },
+    {
+      "field": "eggetarian profile in the sample intents",
+      "status": "none of the 40 intents uses it",
+      "handling": "supported by the code and covered by tests instead"
+    }
+  ]
+}

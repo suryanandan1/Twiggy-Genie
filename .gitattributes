@@ -1,0 +1,9 @@
+# Normalise line endings in the repository.
+* text=auto
+
+# Shell scripts run inside Linux containers and break with Windows (CRLF)
+# line endings, so always check them out with LF.
+*.sh text eol=lf
+
+# PowerShell scripts are for Windows.
+*.ps1 text eol=crlf
