@@ -227,11 +227,14 @@ def test_user_id_in_the_body_or_query_cannot_redirect_a_request(api: TestClient)
     assert api.get("/api/profile", headers=bearer(alice)).json()["name"] == "X"
 
 
-# Ids of PUBLIC catalogue rows: the same for every user, so they cannot be
-# used to reach another user's data. Anything else in a URL (a user id, a
-# cart or order id) must be resolved from the token instead, or be checked
+# Ids allowed in a URL. ``{restaurant_id}`` and ``{dish_id}`` name PUBLIC
+# catalogue rows, the same for every user. ``{item_id}`` is a line of the
+# CALLER'S OWN active cart: the cart comes from the token and the item is
+# looked up only inside it, so another user's item id is "not found"
+# (tests/security/test_cart_security.py). Anything else in a URL (a user id,
+# a cart or order id) must be resolved from the token instead, or be checked
 # against the owner and get its own test before it is added here.
-PUBLIC_PATH_PARAMETERS = {"{restaurant_id}", "{dish_id}"}
+PUBLIC_PATH_PARAMETERS = {"{restaurant_id}", "{dish_id}", "{item_id}"}
 
 
 def test_no_route_takes_a_user_id_from_the_url(app_routes: list[str]) -> None:

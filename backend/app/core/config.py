@@ -94,7 +94,7 @@ class Settings(BaseSettings):
     # Generous on purpose: an official evaluation run needs about 40 tokens.
     eval_tokens_per_minute: int = Field(default=120, ge=1, le=100_000)
 
-    # --- Delivery ETA simulation (D-038) -----------------------------------
+    # --- Delivery ETA simulation (D-039) -----------------------------------
     # Average speed of a delivery rider measured along the STRAIGHT line
     # (Haversine) between restaurant and customer. Roads are longer than the
     # straight line, so this is lower than a rider's road speed: 20 km/h
@@ -104,8 +104,20 @@ class Settings(BaseSettings):
     # more portions need another round of the dish's prep_minutes.
     eta_portions_per_batch: int = Field(default=4, ge=1, le=50)
     # True: a restaurant outside its opening hours (Asia/Kolkata) is closed,
-    # like one with is_open=false. False: hours are only reported (D-039).
+    # like one with is_open=false. False: hours are only reported (D-040).
     enforce_opening_hours: bool = True
+
+    # --- Cart prices: taxes and delivery fee (D-044) -----------------------
+    # The dataset has no fees, so this documented policy is used. Integer
+    # paise / basis points only: 500 basis points = 5% GST on the food.
+    tax_rate_basis_points: int = Field(default=500, ge=0, le=10_000)
+    delivery_fee_base_paise: int = Field(default=2_500, ge=0, le=100_000)  # Rs 25
+    delivery_fee_included_km: float = Field(default=3.0, ge=0, le=50)
+    delivery_fee_per_km_paise: int = Field(default=700, ge=0, le=100_000)  # Rs 7 per started km
+
+    # --- Cart writes (D-046) -------------------------------------------------
+    # How long a replayed Idempotency-Key returns the stored response.
+    idempotency_ttl_hours: int = Field(default=24, ge=1, le=168)
 
     # --- LLM (server-side only; never sent to the browser) -----------------
     gemini_api_key: SecretStr = SecretStr("")

@@ -71,9 +71,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # credentialed CORS is not needed (and stays off for safety).
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", REQUEST_ID_HEADER],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", REQUEST_ID_HEADER],
         # Retry-After tells the frontend how long to wait after a 429.
-        expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
+        expose_headers=[REQUEST_ID_HEADER, "Retry-After", "Idempotency-Replayed"],
         max_age=600,
     )
     app.add_middleware(RequestContextMiddleware)

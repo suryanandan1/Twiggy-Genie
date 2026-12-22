@@ -2,7 +2,7 @@
 
 The dataset's own rule (its README): **delivery ETA = prep_minutes + travel
 time** from the restaurant's coordinates to the customer's address. Here is
-exactly how each part is computed (see also D-038 and docs/API_CONTRACT.md).
+exactly how each part is computed (see also D-039 and docs/API_CONTRACT.md).
 
 1. **Distance**: the Haversine (great-circle) distance between the two
    points, in km, rounded to the metre. It is the straight line, not the

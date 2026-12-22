@@ -417,21 +417,39 @@ def restaurant_availability(
     )
 
 
-def ensure_accepting_orders(restaurant: Restaurant, now: datetime, settings: Settings) -> None:
-    """Raise RestaurantClosedError unless the restaurant can take an order now."""
+def closed_reason(restaurant: Restaurant, now: datetime, settings: Settings) -> str | None:
+    """Why the restaurant cannot take an order now, or None if it can."""
     availability = restaurant_availability(
         restaurant, now, enforce_hours=settings.enforce_opening_hours
     )
     if availability.accepting_orders:
-        return
+        return None
     if availability.status == "closed_by_restaurant":
-        message = f"{restaurant.name} is not accepting orders."
-    else:
-        opens = availability.opens_next_at
-        message = f"{restaurant.name} is closed now" + (
-            f"; it opens at {opens:%H:%M} IST." if opens else "."
-        )
-    raise RestaurantClosedError(message)
+        return f"{restaurant.name} is not accepting orders."
+    opens = availability.opens_next_at
+    return f"{restaurant.name} is closed now" + (
+        f"; it opens at {opens:%H:%M} IST." if opens else "."
+    )
+
+
+def ensure_accepting_orders(restaurant: Restaurant, now: datetime, settings: Settings) -> None:
+    """Raise RestaurantClosedError unless the restaurant can take an order now."""
+    reason = closed_reason(restaurant, now, settings)
+    if reason is not None:
+        raise RestaurantClosedError(reason)
+
+
+def profile_safety_criteria(user: User) -> DishCriteria:
+    """The user's own safety rules only: diet, allergens and untracked
+    allergens (P12). Used by the cart, where no search filter applies."""
+    profile = user.profile
+    if profile is None:
+        return DishCriteria()
+    return DishCriteria(
+        diet=profile.diet,
+        excluded_allergens=frozenset(profile.allergens),
+        unverifiable_allergens=frozenset(profile.untracked_allergens or ()),
+    )
 
 
 def _delivery(restaurant: Restaurant, ctx: SearchContext) -> DeliveryOut:

@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.routes import auth, catalog, eval, health, profile
+from app.api.routes import auth, cart, catalog, eval, health, profile
 
 root_router = APIRouter()
 
@@ -14,3 +14,4 @@ root_router.include_router(auth.router)  # /api/auth/*
 root_router.include_router(profile.router)  # /api/profile
 root_router.include_router(eval.router)  # /api/eval/token
 root_router.include_router(catalog.router)  # /api/cities, /api/restaurants, /api/dishes...
+root_router.include_router(cart.router)  # /api/cart

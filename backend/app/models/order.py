@@ -70,6 +70,9 @@ class ImmutableRecordError(Exception):
 class OrderConfirmation(TimestampMixin, Base):
     """A short-lived, single-use permission to place one exact cart.
 
+    Any change to the cart invalidates its open confirmations
+    (``invalidated_at``), on top of the version check.
+
     The secret confirmation id is given to the user/agent ONCE and never
     stored: only its SHA-256 ``token_digest`` is, so a database leak does not
     leak usable confirmations. The row pins the cart, its version and a
@@ -95,6 +98,9 @@ class OrderConfirmation(TimestampMixin, Base):
     expires_at: Mapped[datetime] = mapped_column()
     high_value_confirmed_at: Mapped[datetime | None] = mapped_column()
     consumed_at: Mapped[datetime | None] = mapped_column()
+    # Set when the cart changes after the preview (D-047): the confirmation
+    # can then never be used, and the agent can say why ("preview again").
+    invalidated_at: Mapped[datetime | None] = mapped_column()
 
     user: Mapped["User"] = relationship(back_populates="confirmations")
     cart: Mapped["Cart"] = relationship()
@@ -110,6 +116,14 @@ class OrderConfirmation(TimestampMixin, Base):
         CheckConstraint("expires_at > created_at", name="expires_after_creation"),
         CheckConstraint(
             "consumed_at IS NULL OR consumed_at >= created_at", name="consumed_after_creation"
+        ),
+        CheckConstraint(
+            "invalidated_at IS NULL OR invalidated_at >= created_at",
+            name="invalidated_after_creation",
+        ),
+        # A confirmation is used OR invalidated, never both.
+        CheckConstraint(
+            "consumed_at IS NULL OR invalidated_at IS NULL", name="consumed_or_invalidated"
         ),
         # Above ₹2,000 a confirmation can never be a plain "standard" one.
         CheckConstraint(
