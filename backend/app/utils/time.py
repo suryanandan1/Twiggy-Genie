@@ -1,13 +1,15 @@
 """Time helpers.
 
 Project rules: the database stores UTC; users see Indian Standard Time.
-IST is a fixed UTC+05:30 offset with no daylight saving, so a constant offset
-is exact and needs no time-zone database.
+IST is the IANA zone "Asia/Kolkata" (UTC+05:30, no daylight saving). The
+``tzdata`` package is pinned in requirements.txt so the zone exists on every
+platform, including Windows and slim Docker images.
 """
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
-IST = timezone(timedelta(hours=5, minutes=30), name="IST")
+IST = ZoneInfo("Asia/Kolkata")
 
 
 def utc_now() -> datetime:

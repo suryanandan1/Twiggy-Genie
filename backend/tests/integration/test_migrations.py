@@ -105,3 +105,64 @@ def test_trigger_column_list_matches_the_order_model() -> None:
     model_columns = set(Order.__table__.columns.keys())
     assert set(migration.ORDER_SNAPSHOT_COLUMNS) == model_columns - MUTABLE_ORDER_COLUMNS
     assert model_columns >= MUTABLE_ORDER_COLUMNS
+
+
+PHASE_3_REVISION = "e8e96910069f"
+
+
+def _counts(engine: Engine, user_id: str) -> tuple[int, ...]:
+    with engine.connect() as connection:
+        return tuple(
+            connection.execute(
+                text(f"SELECT count(*) FROM {table} WHERE user_id = :u"),  # noqa: S608 - fixed names
+                {"u": user_id},
+            ).scalar_one()
+            for table in ("user_profiles", "user_allergens", "delivery_addresses")
+        )
+
+
+def test_accounts_migration_keeps_existing_rows_both_ways(test_database_url: str) -> None:
+    """Downgrading and re-upgrading the Phase 4 migration must not lose data.
+
+    Regression test: on SQLite, batch mode rebuilds ``users``; with foreign
+    keys enforced, that DROP TABLE cascade-deleted every profile, allergen
+    and address. alembic/env.py now turns enforcement off during migrations.
+    """
+    from sqlalchemy.orm import Session
+
+    from app.models import UserAllergen
+    from app.models.enums import Allergen
+    from tests.db_factory import add_address, add_profile, add_user
+
+    config = alembic_config(test_database_url)
+    command.upgrade(config, "head")
+    engine = create_db_engine(test_database_url)
+    try:
+        with Session(engine) as session:
+            user = add_user(session)
+            add_profile(session, user)
+            session.add(UserAllergen(user_id=user.id, allergen=Allergen.PEANUT))
+            add_address(session, user)
+            session.commit()
+            # How each database stores the Uuid type, for the raw SQL below.
+            user_key = user.id.hex if engine.dialect.name == "sqlite" else str(user.id)
+
+        command.downgrade(config, PHASE_3_REVISION)
+        assert _counts(engine, user_key) == (1, 1, 1)
+        with engine.connect() as connection:
+            assert connection.execute(text("SELECT count(*) FROM users")).scalar_one() == 1
+
+        command.upgrade(config, "head")
+        assert _counts(engine, user_key) == (1, 1, 1)
+        with engine.connect() as connection:
+            version = connection.execute(text("SELECT token_version FROM users")).scalar_one()
+            untracked = connection.execute(
+                text("SELECT untracked_allergens FROM user_profiles")
+            ).scalar_one()
+        assert version == 1  # server default filled in for the existing row
+        assert untracked in ("[]", [])
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(text("DELETE FROM users"))
+        engine.dispose()

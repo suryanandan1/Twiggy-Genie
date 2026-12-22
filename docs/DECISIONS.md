@@ -163,7 +163,7 @@ deliberate checksum update.
 - Dish names never change safety data.
 
 ## D-016 — City aliases, including Gurugram → Delhi
-**Status:** Proposed (Phase 2; confirm in Phase 6 with `/api/eval/token`)
+**Status:** Accepted (proposed in Phase 2; implemented in Phase 4 with `/api/eval/token`)
 
 The dataset has six cities, but the challenge's own `/api/eval/token`
 example uses "Gurugram". An explicit alias table maps old names and spellings
@@ -173,7 +173,9 @@ Anything else is rejected as "not served". This is our product decision, not
 dataset data.
 
 ## D-017 — `is_open` gates orders; opening-hours enforcement is optional
-**Status:** Proposed (to confirm in Phase 5)
+**Status:** Superseded by D-040 (Phase 5): the Phase 5 request asked for
+opening-hour validation in Asia/Kolkata, so enforcement is now **on** by
+default and can be switched off.
 
 The README says restaurants with `is_open: false` must not accept orders.
 `open_hours` is shown to users. Also enforcing it against the current IST
@@ -310,3 +312,230 @@ no tables are created for them. Instead: `user_profiles.preferences` (JSON)
 for remembered preferences, and `cart_items.added_by_user_id` for "who
 added this line" in a shared cart. Real tables come with the features,
 when their shape is known.
+
+## D-030 — Phase 4 is accounts, and it includes `POST /api/eval/token`
+**Status:** Accepted (Phase 4)
+
+The Phase 4 request put `POST /api/eval/token` into the accounts phase (the
+plan had it in Phase 6, with MCP). It fits there: the endpoint creates a
+user, a profile and a token, all of which are accounts work. Phase 6 only
+has to make `/mcp` accept the same tokens, through the same
+`auth_service.user_from_token` function.
+
+## D-031 — Short-lived JWT access tokens, no refresh tokens, logout by version
+**Status:** Accepted (Phase 4)
+
+- **Tokens:** HS256 JWTs signed with `JWT_SECRET`. They carry `iss`, `aud`,
+  `sub`, `iat`, `nbf`, `exp`, `jti`, `ver`, `acct` and `use`, and no
+  personal data. Verification accepts only the configured algorithm and
+  requires every claim. The database then checks that the user exists, is
+  active, and still has the same `token_version` and account type. PyJWT
+  is told to enforce the RFC 7518 minimum key length, and the settings
+  refuse a shorter secret.
+- **No refresh tokens:** a refresh token only adds safety when it lives
+  somewhere JavaScript cannot read (an `HttpOnly` cookie). That needs
+  credentialed CORS and CSRF protection, which this API deliberately does
+  not have (see ARCHITECTURE.md, CORS). A refresh token in `localStorage` is no safer than a
+  longer access token. MCP clients also just hold one bearer token. So:
+  one access token (60 min for users, 24 h for eval users), and the user
+  logs in again when it expires.
+- **Logout:** `users.token_version` is copied into each token as `ver`.
+  Logout adds 1, which revokes **every** earlier token of that user at
+  once, with no deny-list table. The price is one primary-key lookup per
+  request, which we do anyway to reject deleted and disabled users.
+
+## D-032 — In-memory, per-IP rate limits
+**Status:** Accepted (Phase 4)
+
+A small sliding-window limiter (`app/core/rate_limit.py`) protects:
+- login: 20 per IP per minute, plus 5 failures per (IP, email) per 15
+  minutes. Keying failures on IP + email slows guessing one account's
+  password without letting a stranger lock a real user out;
+- registration: 20 per IP per hour;
+- `/api/eval/token`: 120 per IP per minute. The official run needs about
+  40 tokens, so normal or repeated evaluation runs never hit the limit.
+
+Every limit is configurable. The counters live in process memory, so
+several server processes each count separately and a restart clears them.
+That is enough for one small instance. A shared store (Redis) is the
+upgrade path if we scale out, and no new paid service is needed now
+(AGENTS rule 23). The client IP comes from `request.client.host`. Behind a
+proxy, uvicorn's `--proxy-headers` with `FORWARDED_ALLOW_IPS` (already in
+`scripts/start.sh`) supplies the real one; Phase 11 must set this for the
+chosen host.
+
+## D-033 — `POST /api/eval/token`: strict input, reference-point location
+**Status:** Accepted (Phase 4)
+
+- **Strict body:** unknown fields give `422`. A misspelt `"allergies"` must
+  not silently create a user with no allergens: for an allergy, failing
+  loudly is safer than accepting. The official intents send exactly
+  `diet`, `allergens`, `city`, `budget`, so evaluators are not affected
+  (all 40 profiles are tested).
+- **`budget` may be `null`** (39 of the 40 official intents) and
+  `allergens` may be omitted.
+- **Location:** the city's reference point (P05, the mean of its restaurant
+  coordinates, computed from the database with the pipeline's formula). The
+  address is labelled `City reference point` with
+  `location_source = city_reference`, so nobody mistakes it for a real
+  address. Gurugram maps to Delhi's point (D-016), because ETAs must be
+  measured from restaurants that exist.
+- **Status `200`** with exactly `{"token": ...}`: the contract shows no
+  other field.
+- **Token lifetime:** 24 h (`EVAL_TOKEN_EXPIRE_MINUTES`), so a long run does
+  not fail half-way.
+- **Abuse protection:** strict validation, length caps, the per-IP limit,
+  and no privileges to gain. Eval users are ordinary users with no email or
+  password, and they cannot log in with a password. The app has no admin
+  role at all. Eval users accumulate in the database; a clean-up job for
+  old eval users can come with deployment (Phase 11).
+
+## D-034 — Allergies the data cannot check are stored, not dropped
+**Status:** Accepted (Phase 4)
+
+`user_profiles.untracked_allergens` (JSON list) keeps real allergies that
+the dataset has no field for: fish, sesame, mustard and so on. They are
+shown back to the user, and Phase 5 must use them to refuse to call any
+dish "safe" (P12). Unknown words are refused with `422`. A typo such as
+"penauts" is never guessed and never silently dropped.
+
+## D-035 — SQLite migrations run with foreign keys off, then verify
+**Status:** Accepted (Phase 4)
+
+Found while writing the Phase 4 migration: on SQLite, Alembic batch mode
+changes a table by rebuilding it, including a `DROP TABLE` of the old one.
+With foreign keys enforced, that drop deleted every row and fired
+`ON DELETE CASCADE`. Downgrading the migration on a database with data
+silently deleted every profile, allergen and address. `alembic/env.py` now
+turns SQLite foreign-key enforcement off for the migration connection,
+runs everything in one transaction, and finishes with
+`PRAGMA foreign_key_check`: any broken reference makes the whole migration
+roll back. PostgreSQL is not affected. A regression test inserts data,
+migrates down and up, and checks that nothing was lost. It fails without
+this fix: `(0, 0, 0)` rows instead of `(1, 1, 1)`.
+
+## D-036 — One default delivery address per user (for now)
+**Status:** Accepted (Phase 4)
+
+The profile has exactly one delivery address, updated in place. The table
+already supports several addresses with one default (partial unique
+index), so an address book can be added later without a migration. The
+address must be within 40 km (`CITY_RADIUS_KM`, shared with dataset
+validation) of the city's reference point. Changing the city while the
+saved address was entered by hand is refused, unless a new address (or
+`null`) is sent in the same request. An order must never go to an address
+in another city by accident.
+
+## D-037 — Phase 5 is discovery, menus and ETA; carts and orders follow
+**Status:** Accepted for Phase 5 (the user's request); renumbering of later phases proposed
+
+The Phase 5 request covers restaurant and dish discovery, menus, delivery
+ETA and opening hours only. Carts, order placement, the lifecycle and the
+order-time guards therefore move to the next phase. Proposed plan: 6 cart
+and orders, 7 MCP server, 8 Gemini agent, 9 frontend, 10 evaluation,
+11 extras, 12 deployment. Pieces the ordering phase needs are already built
+and tested: `cart_eta_minutes` (cart ETA) and
+`catalog_service.ensure_accepting_orders` (`409 restaurant_closed`).
+
+## D-038 — Catalogue matching runs in Python after one SQL query
+**Status:** Accepted (Phase 5)
+
+The catalogue is small: 3,000 dishes, 500 per city. One query loads the
+candidate dishes with their restaurant and allergens. City, cuisine and
+restaurant rating are filtered in SQL. Everything else runs in Python, one
+dish at a time, through `dish_filter.dish_rejection_reasons`: diet,
+allergens, price, spice, dish rating, ETA, availability and search words.
+Reasons:
+
+1. **The same-dish rule** (every filter applies to one dish, never to
+   different dishes of a restaurant) is a plain loop that is easy to read
+   and test.
+2. **One implementation** answers "does this dish suit this user?" for
+   search, menus, dish details and, later, the cart guards. It is checked
+   against `dish_suits_diet` and `dish_is_allergen_safe` for every
+   combination (unit tests).
+3. **ETA depends on the delivery location,** which is per request.
+
+Every sort ends with the id, so the order is total and pages never overlap
+or skip. Search words are matched by word prefix in Python, so SQL
+wildcards (`%`, `_`) have no special meaning. If the catalogue grows by
+orders of magnitude, distance and the simple filters can move into SQL
+(e.g. PostGIS) without changing the rules.
+
+## D-039 — ETA: Haversine distance, a configurable speed, parallel kitchens
+**Status:** Accepted (Phase 5; answers open issue 10, "travel speed")
+
+The dataset README defines delivery ETA as `prep_minutes` plus travel time
+from the restaurant's `lat`/`lng` to the user's address. The rule:
+
+- distance by Haversine, rounded to 3 decimals;
+- travel at `DELIVERY_SPEED_KMH`, default 20 km/h on the straight line,
+  which is about 26–28 km/h on real roads (1.3–1.4 × detour);
+- rounded to the nearest second, then up to a whole minute;
+- dish ETA = prep + travel;
+- cart prep = the slowest line, where a line takes
+  `prep × ceil(quantity / ETA_PORTIONS_PER_BATCH)` (default 4).
+  Different dishes cook in parallel; many portions of one dish cook in
+  batches.
+
+20 km/h was chosen because it gives realistic city ETAs on the official
+data (15–67 minutes). Intent 1 ("arrives in 30 minutes") is feasible at
+lunchtime: 6 qualifying dishes in Bengaluru. Limitations (no traffic,
+weather, queue or road network) are documented in `docs/API_CONTRACT.md`.
+
+## D-040 — Opening hours are enforced in Asia/Kolkata by default
+**Status:** Accepted (Phase 5; supersedes D-017). **Deployment must confirm the setting.**
+
+The Phase 5 request asks for opening-hour validation in Asia/Kolkata,
+including overnight hours.
+
+- `accepting_orders` = `is_open` AND (inside `opens ≤ now < closes` in IST,
+  when `ENFORCE_OPENING_HOURS` is true, the default).
+- Overnight hours (18:00–02:00) are open from the opening time until the
+  closing time the next morning.
+- `is_open: false` always closes a restaurant, whatever the setting.
+- Times come from IANA zone data (`ZoneInfo("Asia/Kolkata")`); `tzdata` is
+  pinned so Windows behaves like Linux.
+- The current time is a FastAPI dependency (`get_now`), so tests freeze it.
+
+**Trade-off:** with enforcement on, an evaluation run late at night IST
+finds only the 12 overnight restaurants (in Hyderabad, Mumbai and Chennai).
+For example, intent 1 (Bengaluru) has 0 results at 23:30. Whether the
+deployed app keeps `true` or uses `false` is a decision for deployment.
+
+## D-041 — A request can only make the profile's rules stricter
+**Status:** Accepted (Phase 5, rule 10)
+
+For a logged-in user:
+
+- the diet is the strictest of profile and request;
+- allergens are the profile's plus the request's;
+- untracked allergies (fish…) mean no dish can be confirmed safe (P12, as
+  in Phase 4);
+- the maximum dish price is the lower of the request's and the default
+  budget (a dish above the whole budget can never fit in an order);
+- the city and delivery location come from the profile. Another city and
+  raw coordinates are refused, not ignored, so the client learns why.
+
+Any loosening attempt is reported in `notes`, and `applied_filters` says
+where each rule came from. Catalogue endpoints also work without a login,
+but a token that is sent and invalid is a `401`, never anonymous: silently
+dropping a user's allergy rules would be the worst failure here. Whether
+an explicit order may exceed the default budget (intent 5) is still open
+for the ordering phase. Search only uses the budget as a per-dish cap.
+
+## D-042 — Direct lookups ignore the city; restaurant text stays data
+**Status:** Accepted (Phase 5, rule 9)
+
+`GET /api/restaurants/{id}`, `/menu` and `GET /api/dishes/{id}` answer
+for every user, because evaluators call `get_menu("R001")` and
+`add_to_cart("D0001")` directly. A restaurant in another city is marked
+`in_your_city: false`, with no ETA. Responses carry the cleaned
+`safe_description` inside
+`listing_text {description, trust: "untrusted_restaurant_text",
+suspicious_content_removed}`. The raw description is never returned by any
+endpoint (tested on all 8 injected official restaurants). Search words
+match dish names (with the cuisine). Restaurant names only count in
+restaurant search, because official names such as "Dosa Co 25" belong to
+kitchens of other cuisines. Ids are case-insensitive. Malformed ids are
+refused (`422`) before any lookup.

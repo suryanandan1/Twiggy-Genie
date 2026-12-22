@@ -37,6 +37,9 @@ MIN_SECRET_LENGTH = 32
 # Only HMAC algorithms that use a shared secret. "none" is never accepted,
 # because it would let anyone forge a token without knowing the secret.
 ALLOWED_JWT_ALGORITHMS = frozenset({"HS256", "HS384", "HS512"})
+# An HMAC key should be at least as long as the hash it feeds (RFC 7518,
+# section 3.2). PyJWT is told to enforce the same rule when it signs/verifies.
+JWT_MIN_KEY_BYTES = {"HS256": 32, "HS384": 48, "HS512": 64}
 
 # Database passwords that are too obvious to allow in production.
 WEAK_DATABASE_PASSWORDS = frozenset({"", "twiggy", "postgres", "password", "changeme", "admin"})
@@ -75,7 +78,34 @@ class Settings(BaseSettings):
     # --- Authentication ----------------------------------------------------
     jwt_secret: SecretStr = SecretStr(DEV_JWT_SECRET)
     jwt_algorithm: str = "HS256"
+    # Every token names who issued it and who it is for; both are checked.
+    jwt_issuer: str = Field(default="twiggy-genie", min_length=1, max_length=100)
+    jwt_audience: str = Field(default="twiggy-genie-api", min_length=1, max_length=100)
     access_token_expire_minutes: int = Field(default=60, ge=5, le=60 * 24 * 7)
+    # Tokens from POST /api/eval/token live longer, so an evaluation run that
+    # takes a while does not fail half-way (D-033).
+    eval_token_expire_minutes: int = Field(default=60 * 24, ge=5, le=60 * 24 * 7)
+
+    # --- Abuse protection (per client IP, per server process; D-032) -------
+    login_attempts_per_minute: int = Field(default=20, ge=1, le=10_000)
+    # Failed logins for one email from one IP, per 15 minutes.
+    login_failures_per_account: int = Field(default=5, ge=1, le=1_000)
+    registrations_per_hour: int = Field(default=20, ge=1, le=100_000)
+    # Generous on purpose: an official evaluation run needs about 40 tokens.
+    eval_tokens_per_minute: int = Field(default=120, ge=1, le=100_000)
+
+    # --- Delivery ETA simulation (D-038) -----------------------------------
+    # Average speed of a delivery rider measured along the STRAIGHT line
+    # (Haversine) between restaurant and customer. Roads are longer than the
+    # straight line, so this is lower than a rider's road speed: 20 km/h
+    # straight-line is about 26-28 km/h on roads that are 1.3-1.4x longer.
+    delivery_speed_kmh: float = Field(default=20.0, ge=5.0, le=60.0)
+    # A kitchen cooks up to this many portions of ONE dish at the same time;
+    # more portions need another round of the dish's prep_minutes.
+    eta_portions_per_batch: int = Field(default=4, ge=1, le=50)
+    # True: a restaurant outside its opening hours (Asia/Kolkata) is closed,
+    # like one with is_open=false. False: hours are only reported (D-039).
+    enforce_opening_hours: bool = True
 
     # --- LLM (server-side only; never sent to the browser) -----------------
     gemini_api_key: SecretStr = SecretStr("")
@@ -112,6 +142,18 @@ class Settings(BaseSettings):
             allowed = ", ".join(sorted(ALLOWED_JWT_ALGORITHMS))
             raise ValueError(f"JWT_ALGORITHM must be one of: {allowed}")
         return value
+
+    @model_validator(mode="after")
+    def _check_jwt_key_length(self) -> "Settings":
+        # Production has its own, stricter message (below).
+        if self.app_env is AppEnv.PRODUCTION:
+            return self
+        needed = JWT_MIN_KEY_BYTES[self.jwt_algorithm]
+        if len(self.jwt_secret.get_secret_value().encode("utf-8")) < needed:
+            raise ValueError(
+                f"JWT_SECRET must be at least {needed} bytes long for {self.jwt_algorithm}"
+            )
+        return self
 
     @field_validator("frontend_url", "mcp_public_url", "mcp_internal_url")
     @classmethod
@@ -168,10 +210,11 @@ class Settings(BaseSettings):
         problems: list[str] = []
 
         secret = self.jwt_secret.get_secret_value()
+        minimum = max(MIN_SECRET_LENGTH, JWT_MIN_KEY_BYTES[self.jwt_algorithm])
         if secret == DEV_JWT_SECRET:
             problems.append("JWT_SECRET is still the development default")
-        elif len(secret) < MIN_SECRET_LENGTH:
-            problems.append(f"JWT_SECRET must be at least {MIN_SECRET_LENGTH} characters")
+        elif len(secret.encode("utf-8")) < minimum:
+            problems.append(f"JWT_SECRET must be at least {minimum} characters")
 
         db_url = make_url(self.database_url.get_secret_value())
         if db_url.get_backend_name() != "postgresql":

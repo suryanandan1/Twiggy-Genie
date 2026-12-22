@@ -49,7 +49,7 @@ from app.domain.dietary import (
     normalize_allergens,
     normalize_diet,
 )
-from app.domain.geography import City, haversine_km, normalize_city
+from app.domain.geography import CITY_RADIUS_KM, City, haversine_km, normalize_city
 
 # Sizes stated in the dataset README and the challenge brief.
 EXPECTED_COUNTS = {"restaurants": 120, "dishes": 3000, "intents": 40, "cities": 6}
@@ -62,7 +62,7 @@ RATING_RANGE = (0.0, 5.0)
 PREP_MINUTES_RANGE = (1, 180)
 INDIA_LAT_RANGE = (6.0, 37.5)
 INDIA_LNG_RANGE = (68.0, 97.5)
-MAX_KM_FROM_CITY_REFERENCE = 40.0
+MAX_KM_FROM_CITY_REFERENCE = CITY_RADIUS_KM
 
 # Variant suffixes found in dish names, e.g. "Masala Dosa (Large)".
 VARIANT_SUFFIX = re.compile(r"^(?P<base>.+?) \((?P<variant>Combo|Large|Regular|Special)\)$")

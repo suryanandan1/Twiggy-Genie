@@ -14,11 +14,17 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings
+from app.core.rate_limit import RateLimiters
 from app.dataset.manifest import prepare_dataset
 from app.dataset.processed import LoadedDataset, load_processed_dataset
 from app.dataset.source import EXPECTED_FILE_SHA256, MANIFEST_PATH, RAW_DIR
-from app.models import Dish, DishAllergen, Restaurant
+from app.models import Dish, DishAllergen, Restaurant, User
+from app.schemas.eval import EvalTokenRequest
+from app.services import profile_service
+from app.services.auth_service import user_from_token
 from app.services.catalog_seed import seed_catalog
+from app.services.eval_service import create_eval_user_token
 
 _present = all((RAW_DIR / name).is_file() for name in EXPECTED_FILE_SHA256)
 if not _present and os.environ.get("REQUIRE_DATASET") == "1":
@@ -84,3 +90,30 @@ def test_official_seed_is_complete_exact_and_repeatable(
     assert (second.dishes.inserted, second.dishes.updated) == (0, 0)
     assert (second.restaurants.unchanged, second.dishes.unchanged) == (120, 3000)
     assert not second.changed_anything
+
+
+def test_every_official_intent_profile_gets_an_eval_user(
+    db_session: Session, official: LoadedDataset, settings: Settings
+) -> None:
+    """The 40 official profiles, exactly as the raw file has them, are accepted
+    by POST /api/eval/token's service, and each user's delivery location is
+    the same reference point as the dataset pipeline's cities.json."""
+    seed_catalog(db_session, official.dataset)
+    raw_intents = json.loads((RAW_DIR / "intents.json").read_text(encoding="utf-8"))
+    references = {c.name: (c.reference_lat, c.reference_lng) for c in official.dataset.cities}
+    limiters = RateLimiters.from_settings(settings)
+
+    for intent in raw_intents:
+        request = EvalTokenRequest.model_validate(intent["profile"])
+        token = create_eval_user_token(
+            db_session, request, settings, limiters, f"ip-{intent['id']}"
+        )
+        user = user_from_token(db_session, token.token, settings)
+        address = profile_service.default_address(user)
+        assert address is not None
+        assert (address.lat, address.lng) == references[request.city], intent["id"]
+        assert user.profile is not None
+        assert user.profile.diet is request.diet
+
+    eval_users = select(func.count()).select_from(User).where(User.account_type == "eval")
+    assert db_session.scalar(eval_users) == len(raw_intents) == 40

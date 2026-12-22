@@ -6,6 +6,8 @@ adding, multiplying by a quantity and comparing them is always correct.
 Convert to rupees only when showing an amount to a person.
 """
 
+from decimal import Decimal
+
 PAISE_PER_RUPEE = 100
 
 # M5: orders ABOVE this total need an additional explicit confirmation.
@@ -22,6 +24,26 @@ def rupees_to_paise(rupees: int) -> int:
     if isinstance(rupees, bool) or not isinstance(rupees, int):
         raise TypeError(f"rupees must be an int, got {type(rupees).__name__}")
     return rupees * PAISE_PER_RUPEE
+
+
+def decimal_rupees_to_paise(rupees: Decimal) -> int:
+    """Convert an amount a person typed (e.g. ``Decimal("499.50")``) to paise.
+
+    Exact: a Decimal holds 499.50 exactly, unlike a float. More than two
+    decimal places (499.505) cannot be paid in paise, so it raises ValueError
+    instead of rounding.
+    """
+    if not isinstance(rupees, Decimal) or not rupees.is_finite():
+        raise TypeError("rupees must be a finite Decimal")
+    paise = rupees * PAISE_PER_RUPEE
+    if paise != paise.to_integral_value():
+        raise ValueError("amounts can have at most 2 decimal places")
+    return int(paise)
+
+
+def paise_to_rupees(paise: int) -> float:
+    """For display and JSON only (e.g. 49950 -> 499.5). Never calculate with it."""
+    return paise / PAISE_PER_RUPEE
 
 
 def is_high_value(total_paise: int) -> bool:

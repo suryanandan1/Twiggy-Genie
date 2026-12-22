@@ -2,7 +2,9 @@
 
 > **Status:** sections marked ✅ are implemented and tested (Phase 1: the
 > foundation; Phase 2: the dataset pipeline; Phase 3: the database model and
-> seed). Everything else is the planned design. A section is marked
+> seed; Phase 4: accounts, profile, eval tokens and the authentication part
+> of the security model; Phase 5: catalogue search, menus, ETA and opening
+> hours). Everything else is the planned design. A section is marked
 > implemented only after it has been tested. The reasons behind each choice
 > are in [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
@@ -286,28 +288,157 @@ backend/scripts/seed_database.py   (one transaction; --dry-run rolls back)
   migration (exit code 3), the processed files must match their manifest
   (exit 2), and `APP_ENV=production` needs `--allow-production` (exit 4).
 
-## 3. Planned security model (M1, M3, M5)
+## 2e. ✅ Accounts and authentication (Phase 4)
 
-- **Per-user isolation.** Every cart and order query is filtered by the
-  authenticated user's id inside the service layer. A user id is never taken
-  from request bodies or LLM output.
-- **Bearer tokens.** The MCP server and REST API accept a bearer token that
-  maps to exactly one user. `POST /api/eval/token` creates a fresh, isolated
-  user per request and returns a token that works on `/mcp`.
-- **Guards in code, not prompts.** Allergen, diet and budget checks run in
-  the service layer on add-to-cart, preview and place. The LLM cannot
-  override them, whatever it is told.
-- **Confirmation IDs.** `preview_order` issues a random, unguessable,
-  short-lived, single-use confirmation ID bound to the user and to the exact
-  cart contents and total. `place_order` rejects missing, expired, reused,
-  foreign or stale IDs.
-- **High-value orders.** Orders above ₹2,000 need an additional explicit
-  confirmation step before `place_order` succeeds.
-- **Prompt injection.** Restaurant descriptions, menu text and user input
-  are treated as untrusted data: they are passed to the model as clearly
-  delimited data, never as instructions, and no text inside them can change
-  what the service layer allows.
-- **Secrets.** API keys live only in server-side environment variables and
+```
+ request ──► route (app/api/routes/*.py)       parse + validate body (app/schemas)
+               │  CurrentUser dependency        app/api/deps.py
+               │    └─ auth_service.user_from_token(token)
+               │         1. decode_access_token: signature, ONE algorithm,
+               │            iss, aud, iat/nbf/exp, all claims present (app/core/tokens.py)
+               │         2. database: user exists, is_active, token_version
+               │            and account type match the token
+               ▼
+             service (app/services/*.py)        business rules + one transaction
+               │
+               ▼
+             models / database                  constraints as the last line of defence
+```
+
+| Endpoint | Service | What it does |
+|---|---|---|
+| `POST /api/auth/register` | `auth_service.register_user` | Argon2id hash, profile, optional address; `409` on a duplicate (also caught at the database) |
+| `POST /api/auth/login` | `auth_service.login` | Same answer and similar timing for "no such email" and "wrong password"; rate limited; upgrades old hashes |
+| `GET /api/auth/me` | `auth_service.account_out` | The token's account |
+| `POST /api/auth/logout` | `auth_service.logout` | `token_version += 1`, which revokes every token of the user |
+| `GET/PATCH /api/profile` | `profile_service` | Diet, allergens, city, budget, one default address |
+| `POST /api/eval/token` | `eval_service.create_eval_user_token` | Fresh `eval` user + profile + reference-point address, one transaction |
+
+Main modules:
+
+- `app/core/passwords.py`: Argon2id (RFC 9106 low-memory profile), plus a
+  dummy verification for unknown emails.
+- `app/core/tokens.py`: JWT creation and verification. No database access.
+- `app/core/rate_limit.py`: sliding-window limiters, one set per app instance.
+- `app/schemas/fields.py`: shared validated inputs. Diet, city, allergens and
+  budget are normalised with the same `app/domain` tables as the dataset
+  pipeline, and errors never echo the submitted value.
+- `app/services/profile_service.py`: city must have restaurants in the
+  database; the reference point (P05) is computed from them; addresses must
+  lie within 40 km.
+
+Schema additions (migration `82750b543ae4`): `users.token_version` and
+`user_profiles.untracked_allergens`. Decisions: D-030 to D-036.
+
+## 2f. ✅ Catalogue, ETA and opening hours (Phase 5)
+
+```
+ GET /api/restaurants?...      app/api/routes/catalog.py   (thin: parse, call, return)
+   │  OptionalUser: no header → anonymous; bad token → 401 (never anonymous)
+   │  Now: the clock, a dependency so tests can freeze it
+   ▼
+ catalog_service.resolve_context        profile + request → rules (only stricter)
+   │   diet = strictest · allergens = union · max price = min(request, budget)
+   │   city + delivery location from the profile (or the request when anonymous)
+   ▼
+ one SQL query                          city, cuisine, restaurant rating
+   │   dishes + restaurant (contains_eager) + allergens (selectinload)
+   ▼
+ for each dish (Python)
+   │   restaurant_availability   is_open AND inside hours in Asia/Kolkata   domain/opening_hours.py
+   │   EtaModel.travel           Haversine distance → minutes at DELIVERY_SPEED_KMH   domain/eta.py
+   │   dish_rejection_reasons    diet, allergens, price, spice, rating, ETA, words   domain/dish_filter.py
+   ▼
+ stable sort (… , id) → offset/limit → response models (app/schemas/catalog.py)
+```
+
+| Module | Responsibility |
+|---|---|
+| `app/domain/eta.py` | `Coordinates` (rejects NaN, ∞, out-of-range, booleans), `distance_km`, `travel_minutes`, `dish_eta_minutes`, `cart_prep_minutes`, `cart_eta_minutes`, `EtaModel`. Pure functions, no database |
+| `app/domain/opening_hours.py` | `OpeningHours` (also used by the dataset pipeline) and `hours_status(hours, now)`: open now? closes when? opens next when? Overnight ranges included |
+| `app/domain/dish_filter.py` | `DishCriteria` and `dish_rejection_reasons`: the one place that decides whether one dish suits a set of rules; `search_tokens` and `text_matches` for search words |
+| `app/services/catalog_service.py` | Context merge, availability, search, menu, details, cities, cuisines, `ensure_accepting_orders` (for the ordering phase) |
+| `app/schemas/catalog.py` | Strict query models (unknown parameters → 422) and response models; `listing_text` labels restaurant text as untrusted |
+
+Rules worth knowing:
+
+- **Same dish:** every filter is checked against one dish (D-038).
+- **Defaults:** what you can order now. Restaurants not accepting orders
+  and unavailable dishes appear only when asked for, and a note counts the
+  hidden restaurants.
+- **Direct lookups** (`/restaurants/{id}`, `/menu`, `/dishes/{id}`) work
+  across cities, without ETA outside your city (D-042).
+- **ETA** = prep + travel. Cart prep = the slowest line, with portions of
+  one dish cooked in batches (D-039). **Hours** in Asia/Kolkata, enforced by
+  default (D-040).
+- **No schema change:** Phase 5 adds no tables or columns (`alembic check`
+  is clean). New settings: `DELIVERY_SPEED_KMH`, `ETA_PORTIONS_PER_BATCH`,
+  `ENFORCE_OPENING_HOURS`.
+
+Decisions: D-037 to D-042.
+
+## 3. Security model (M1, M3, M5)
+
+✅ = implemented and tested (Phases 4–5). The rest is planned.
+
+- ✅ **Who is calling.** Every protected route depends on `CurrentUser`,
+  which verifies the bearer token (signature, single allowed algorithm,
+  issuer, audience, expiry, required claims) and then loads the user from
+  the database. Deleted or disabled users, logged-out tokens (version
+  mismatch) and a forged account type are refused. All failures get the
+  same `401` message; the reason is logged without the token.
+- ✅ **Per-user isolation.** A user id is never taken from a URL, body or
+  query. The only ids in URLs are public catalogue ids (`{restaurant_id}`,
+  `{dish_id}`), on an explicit allow-list checked by a test. Every request
+  body and catalogue query refuses unknown fields such as `user_id`. Services receive the
+  authenticated `User` object. Tests show that one user's actions never
+  touch another's data. ⬜ Carts and orders (ordering phase) must follow the same
+  rule: every query filters by the authenticated user's id. A user id from
+  LLM output is never trusted.
+- ✅ **Passwords.** Argon2id, never stored, logged or returned. Weak and
+  very common passwords are refused. Login failures are uniform and
+  throttled per IP and per (IP, email).
+- ✅ **Eval tokens.** `POST /api/eval/token` creates a fresh, isolated
+  `eval` user per request. That user has no email, no password and no
+  privileges (there is no admin role). The endpoint is rate limited per IP,
+  generously enough for evaluation runs. ⬜ `/mcp` will accept the same
+  tokens through the same `user_from_token` (MCP phase).
+- ✅ **Abuse protection.** Rate limits on login, registration and eval
+  tokens (in memory, per process; D-032). Request size is bounded by
+  length caps on every string and list.
+- ✅ **No secrets in logs.** Logs carry user ids only: never emails,
+  passwords, tokens or addresses (tested by capturing real log output).
+  Validation errors never echo input.
+- ✅ **Production settings.** The app refuses to start in production with a
+  development or short JWT secret, SQLite, a weak database password,
+  non-https URLs or a missing Gemini key. The JWT secret must be at least
+  as long as the hash (RFC 7518).
+- ✅ **Safe search (Phase 5).** Catalogue results for a logged-in user
+  always apply the profile's diet, allergens (including untracked ones)
+  and budget. A query parameter can tighten them but never loosen them. An
+  invalid token is a `401`, never a fallback to anonymous. Tested against
+  an independent oracle on all 40 official intent profiles.
+- ⬜ **Guards in code, not prompts.** Allergen, diet and budget checks will
+  run in the service layer on add-to-cart, preview and place, through the
+  same `dish_rejection_reasons` as search. The LLM cannot
+  override them, whatever it is told. `untracked_allergens` (fish,
+  sesame…) mean that no dish is ever confirmed safe for those allergies.
+- ⬜ **Confirmation IDs.** `preview_order` will issue a random,
+  unguessable, short-lived, single-use confirmation ID bound to the user
+  and to the exact cart contents and total. `place_order` will reject
+  missing, expired, reused, foreign or stale IDs.
+- ⬜ **High-value orders.** Orders above ₹2,000 will need an additional
+  explicit confirmation step before `place_order` succeeds.
+- ✅ **Restaurant text in API responses (Phase 5).** The raw dataset
+  description is never returned; only the cleaned `safe_description`,
+  inside `listing_text` with `trust: "untrusted_restaurant_text"`. Tested
+  on all 8 injected official restaurants and on a hostile test listing.
+  Search words are matched in Python, so SQL wildcards mean nothing.
+- ⬜ **Prompt injection.** Restaurant descriptions, menu text and user input
+  are treated as untrusted data. They will be passed to the model as
+  clearly delimited data, never as instructions, and no text inside them
+  can change what the service layer allows.
+- ✅ **Secrets.** API keys live only in server-side environment variables and
   never reach the frontend.
 
 ## 4. Planned domain flow
@@ -318,7 +449,8 @@ search_restaurants → get_menu → add_to_cart (guards) → view_cart
   → track_order / cancel_order
 ```
 
-The order lifecycle is simulated (no real restaurant or payment). The
+✅ `search_restaurants` and `get_menu` exist as services since Phase 5;
+the MCP tools will call them. The order lifecycle is simulated (no real restaurant or payment). The
 statuses exist in the schema: `placed → preparing → out_for_delivery →
 delivered`, or `cancelled`. Each change is appended to
 `order_status_events`. The timing rules will be documented here once
@@ -327,8 +459,9 @@ implemented.
 ## 5. Open dependencies
 
 - ~~The official challenge dataset~~: available since Phase 2 and imported
-  into the database by the Phase 3 seed. The ETA travel-speed model is still
-  to be decided (catalogue and orders phase).
+  into the database by the Phase 3 seed. ~~ETA travel speed~~: decided in
+  Phase 5 (D-039, configurable). Whether opening hours stay enforced in
+  the deployed app is a deployment decision (D-040).
 - The official sample intents drive the evaluation script (M6).
 - The hosting provider must keep the app live until 31 January 2027 without
   paid resources unless explicitly approved.

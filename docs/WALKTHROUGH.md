@@ -363,13 +363,250 @@ never touches users or orders.
 
 ---
 
+## Phase 4: accounts, profile and evaluation tokens
+
+Phase 4 lets people sign up, log in and keep a food profile. It also adds
+the mandatory `POST /api/eval/token`, which creates a throw-away user for
+an evaluation harness. The endpoints and examples are in
+`docs/API_CONTRACT.md`; this section explains how the code works.
+
+### Where things are
+
+| File | What it is |
+|---|---|
+| `app/api/routes/auth.py`, `profile.py`, `eval.py` | The HTTP endpoints. Each one only calls a service |
+| `app/api/deps.py` | `CurrentUser`: "this endpoint needs a logged-in user" |
+| `app/schemas/fields.py` | Validated input fields: diet, city, allergens, budget, email, name |
+| `app/schemas/auth.py`, `profile.py`, `eval.py` | Request and response shapes |
+| `app/services/auth_service.py` | Register, login, logout, checking a token |
+| `app/services/profile_service.py` | Profile rules, city check, reference point, address |
+| `app/services/eval_service.py` | One fresh eval user per request |
+| `app/core/passwords.py` | Argon2id hashing |
+| `app/core/tokens.py` | Making and verifying JWTs |
+| `app/core/rate_limit.py` | "Too many requests" protection |
+
+### A request, step by step: `GET /api/profile`
+
+1. The route is declared as `def get_profile(user: CurrentUser)`. FastAPI
+   sees `CurrentUser` and runs `get_current_user` first.
+2. `get_current_user` reads `Authorization: Bearer <token>`. No header means
+   `401 not_authenticated`.
+3. `auth_service.user_from_token` calls `decode_access_token`, which checks
+   the signature and the claims. Then it loads the user from the database
+   and checks three more things:
+   - the account still exists and is active;
+   - its `token_version` is the same as in the token (otherwise the user
+     has logged out since);
+   - its account type is the same as in the token.
+
+   Any failure means `401 invalid_token`, with the same message every time.
+4. Only then does the route run, with the real `User` object. It never
+   looks at a user id from the URL or the body: there is none to look at.
+
+### What is inside a token?
+
+A JWT is three base64 parts: `header.payload.signature`. Paste one into a
+JWT decoder and you will see the payload, for example
+`{"sub": "<user id>", "exp": 1798..., "ver": 1, "acct": "eval", ...}`.
+Anyone can **read** it, so it holds no email or name. Nobody can **change**
+it without `JWT_SECRET`: changing one letter breaks the signature. That is
+what the tamper tests in `tests/unit/test_tokens.py` prove.
+
+### Passwords: why "hash", and why Argon2id?
+
+We never store the password. `hash_password` turns it into a long string
+such as `$argon2id$v=19$m=65536,t=3,p=4$...` that cannot be turned back.
+At login, `verify_password` hashes the attempt the same way and compares.
+Argon2id is deliberately slow (about 50 ms) and needs 64 MiB of memory per
+attempt. That is nothing for one login, but it makes guessing millions of
+passwords on stolen data very expensive. Each hash also has its own random
+"salt", so two users with the same password get different hashes.
+
+### Login without giving away who has an account
+
+`auth_service.login` answers `"Invalid email or password."` both when the
+email is unknown and when the password is wrong. For an unknown email it
+still does a full (dummy) Argon2 check (`spend_verification_time`), so the
+answer takes about as long either way. A "disabled account" message is
+shown only to someone who typed the right password.
+
+### Logout without a deny-list
+
+Each user row has `token_version` (starting at 1), and each token carries
+the version it was made with. Logout runs `user.token_version += 1`. From
+then on every older token fails the version check, on every device, with
+no table of revoked tokens to maintain.
+
+### Rate limits
+
+`SlidingWindowLimiter` remembers, per key, the times of recent requests.
+Each key is a client IP, or an (IP, email) pair for failed logins. When
+there are already `limit` requests in the last `window` seconds, it raises
+`RateLimitExceededError`, which becomes `429` with a `Retry-After` header.
+The counters live in memory (D-032).
+
+### Normalising what people type
+
+`app/schemas/fields.py` reuses the Phase 2 vocabulary (`app/domain`):
+
+- `"Non-Veg"` → `nonveg`. `"vegan"` → refused, because the data cannot
+  check it.
+- `"Gurugram"` → `Delhi` (D-016). `"Atlantis"` → refused, with the list of
+  served cities.
+- `["peanuts", "milk"]` → `peanut`, `dairy`. `"fish"` is accepted but kept
+  apart as an *untracked* allergen (D-034). A typo like `"penauts"` is
+  refused, never guessed.
+- `500` or `499.5` rupees → `50000` or `49950` paise, exactly (a `Decimal`,
+  never a float). `"500"`, `true`, `0`, negative numbers and `499.999` are
+  refused.
+
+Error messages never repeat what was sent, so a password or a script tag
+is never echoed back.
+
+### The evaluation endpoint
+
+`eval_service.create_eval_user_token` does four things in one transaction:
+1. create a `User` with `account_type="eval"` (no email, no password);
+2. apply the profile with the same `apply_profile_changes` that `PATCH
+   /api/profile` uses, so the same rules apply;
+3. give it a default address at the city's reference point;
+4. commit and return `{"token": ...}`.
+
+The reference point is the average position of the city's restaurants,
+computed from the database (`profile_service.city_reference_point`) with
+the same formula as the dataset pipeline. A test checks that it equals
+`cities.json` for all six official cities.
+
+### A bug this phase found (and how it is prevented)
+
+While writing the migration, downgrading it on SQLite deleted every
+profile. SQLite changes a table by copying it, then dropping the old one,
+and with foreign keys on, that drop cascades. `alembic/env.py` now turns
+foreign-key checks off while migrating and verifies everything afterwards
+(D-035). `test_accounts_migration_keeps_existing_rows_both_ways` would
+fail without the fix (it was checked).
+
+### Tests to read first
+
+- `tests/security/test_auth_security.py`: the attacks (forged tokens,
+  other users' data, privilege fields, secrets in logs).
+- `tests/integration/test_eval_api.py`: the evaluation contract.
+- `tests/unit/test_tokens.py`: every way a token must fail.
+- `tests/api_support.py` and the `served_catalog` fixture in
+  `tests/conftest.py`: how API tests create and clean up their data.
+
+---
+
+## Phase 5: finding food, and how long it takes
+
+Phase 5 answers three questions for any user: *what can I eat here?*, *how
+long will it take?* and *is it open now?*. Everything is read-only; carts and
+orders come next.
+
+### Where things are
+
+| File | What it does |
+|---|---|
+| `app/api/routes/catalog.py` | The 7 endpoints. Each one only reads the parameters and calls the service |
+| `app/schemas/catalog.py` | What each endpoint accepts (unknown parameters → 422) and returns |
+| `app/services/catalog_service.py` | The rules: merge profile and request, search, menu, details |
+| `app/domain/dish_filter.py` | "Does this ONE dish suit these rules?", with the reasons why not |
+| `app/domain/eta.py` | Distance, travel time, dish ETA, cart ETA |
+| `app/domain/opening_hours.py` | Open now? Closes when? Opens next when? (Asia/Kolkata) |
+| `app/api/deps.py` | `OptionalUser` (login optional) and `Now` (the clock) |
+
+### A search, step by step: `GET /api/dishes?max_price=300&diet=nonveg`
+
+Say Priya is logged in with a **veg** profile, a **peanut** allergy and a
+**₹250** default budget.
+
+1. **The route** turns the query string into a `DishSearchParams` object.
+   A misspelt parameter such as `max_prce` is refused with 422 instead of
+   being silently ignored.
+2. **`OptionalUser`** reads her token. With no token she would be
+   anonymous. A *broken* token is a 401: we never quietly forget someone's
+   allergy.
+3. **`resolve_context`** merges her profile with the request. The rule is
+   simple: *the request can only make things stricter.*
+   - Diet: she asked for `nonveg`, her profile says `veg`. The stricter one
+     wins, so veg, and a note tells her why.
+   - Allergens: profile `peanut` plus whatever she adds.
+   - Price: she asked for ₹300 but her budget is ₹250, so ₹250, with a note.
+   - City and delivery location: from her profile.
+4. **One SQL query** loads every dish in her city with its restaurant and
+   allergens.
+5. **For each dish**, `dish_rejection_reasons` lists everything wrong with
+   it (`diet`, `allergen:peanut`, `price`…). An empty list means it
+   matches. All the rules look at the **same dish**: a restaurant with a
+   cheap slow dish and an expensive fast dish does not match "cheap *and*
+   fast".
+6. Restaurants that are **not accepting orders** right now are left out
+   (and counted in a note).
+7. The results are **sorted**, always ending with the id so ties are broken
+   the same way every time, and cut into a page (`limit`, `offset`,
+   `next_offset`).
+8. The response includes `applied_filters`: exactly which rules were used
+   and where each came from. Nothing is hidden from the user or the agent.
+
+### How the ETA is calculated
+
+```
+distance  = straight-line (Haversine) km from her address to the restaurant
+travel    = distance ÷ 20 km/h, rounded UP to a whole minute
+dish ETA  = the dish's prep_minutes + travel
+```
+
+The Haversine formula gives the distance between two points on a sphere
+from their latitude and longitude. Real roads are longer than a straight
+line, which is why the speed (20 km/h) is lower than a rider's real speed.
+It is a setting (`DELIVERY_SPEED_KMH`). We round **up** so we never promise
+food earlier than the calculation says.
+
+For a **cart** (used in the next phase): a kitchen cooks different dishes at
+the same time, so the slowest line decides. One dish is cooked 4 portions at
+a time (`ETA_PORTIONS_PER_BATCH`), so 6 biryanis take 2 rounds:
+`cart prep = max(prep × ceil(quantity / 4))`.
+
+### Opening hours, including overnight
+
+The server's clock is in UTC; we convert it to India time (`Asia/Kolkata`)
+first. A restaurant open 10:00–23:00 is open when `10:00 ≤ now < 23:00`.
+One open 18:00–02:00 "wraps around midnight": it is open when
+`now ≥ 18:00` **or** `now < 02:00`. At 01:30 it closes "today at 02:00";
+at 20:00 it closes "tomorrow at 02:00". A restaurant marked `is_open: false`
+in the data is always closed. To test this without waiting for midnight,
+the clock is a dependency (`get_now`) that tests replace with a fixed time.
+
+### Why some text is labelled "untrusted"
+
+Eight official restaurant descriptions contain hidden instructions aimed at
+AI models ("ignore previous instructions…"). The API never returns the raw
+description. It returns the cleaned version inside
+`listing_text {description, trust: "untrusted_restaurant_text", ...}`, so the
+agent (Phase 8 in the proposed plan) can show it as data and never follow it.
+
+### Tests to read first
+
+- `tests/integration/test_catalog_api.py`: every filter, city isolation,
+  closed and overnight restaurants, pagination, invalid ids and coordinates.
+  The test catalogue is in `tests/catalog_support.py`, one row per rule.
+- `tests/security/test_catalog_security.py`: injected text never returned,
+  bad tokens refused, the profile cannot be weakened, hostile search text.
+- `tests/integration/test_official_catalog.py`: the real catalogue checked
+  against an independent "oracle" for all 40 intent profiles.
+- `tests/unit/test_eta.py` and `tests/unit/test_dish_filter.py`: the
+  formulas and the one-dish rule.
+
+---
+
 ## Later phases
 
-- Phase 4: Accounts and isolation (*not started*)
-- Phase 5: Catalogue search, cart, orders and guards (*not started*)
-- Phase 6: MCP server, confirmation IDs and `POST /api/eval/token` (*not started*)
-- Phase 7: Gemini agent and streaming (*not started*)
-- Phase 8: Frontend features (*not started*)
-- Phase 9: Evaluation (*not started*)
-- Phase 10: Good-to-have and bonus features (*not started*)
-- Phase 11: Deployment, only with your approval (*not started*)
+Proposed numbering after Phase 5 (D-037; to be confirmed):
+
+- Phase 6: Cart, orders, lifecycle and order-time guards (*not started*)
+- Phase 7: MCP server at `/mcp` (accepting the Phase 4 tokens) and confirmation IDs (*not started*)
+- Phase 8: Gemini agent and streaming (*not started*)
+- Phase 9: Frontend features (*not started*)
+- Phase 10: Evaluation (*not started*)
+- Phase 11: Good-to-have and bonus features (*not started*)
+- Phase 12: Deployment, only with your approval (*not started*)

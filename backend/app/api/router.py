@@ -2,12 +2,15 @@
 
 from fastapi import APIRouter
 
-from app.api.routes import health
+from app.api.routes import auth, catalog, eval, health, profile
 
 root_router = APIRouter()
 
 # Operational endpoints live at the root: GET /health and GET /ready.
 root_router.include_router(health.router)
 
-# Feature endpoints (auth, restaurants, cart, orders, ...) will be added under
-# the /api prefix in later phases.
+# Feature endpoints live under /api (each router sets its own prefix).
+root_router.include_router(auth.router)  # /api/auth/*
+root_router.include_router(profile.router)  # /api/profile
+root_router.include_router(eval.router)  # /api/eval/token
+root_router.include_router(catalog.router)  # /api/cities, /api/restaurants, /api/dishes...

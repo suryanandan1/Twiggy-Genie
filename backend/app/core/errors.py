@@ -43,6 +43,7 @@ class AppError(Exception):
         code: str | None = None,
         status_code: int | None = None,
         details: list[Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -51,6 +52,8 @@ class AppError(Exception):
         if status_code is not None:
             self.status_code = status_code
         self.details = details
+        # Extra response headers, e.g. WWW-Authenticate (401) or Retry-After (429).
+        self.headers = headers
 
 
 _HTTP_STATUS_CODES = {
@@ -100,6 +103,7 @@ async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
         code=exc.code,
         message=exc.message,
         details=exc.details,
+        headers=exc.headers,
     )
 
 

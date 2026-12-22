@@ -6,6 +6,12 @@ from enum import StrEnum
 
 EARTH_RADIUS_KM = 6371.0088  # mean Earth radius
 
+# How far from a city's reference point (policy P05) a place may be and still
+# count as "in" that city. Used for restaurants (dataset validation) and for
+# delivery addresses. 40 km covers the dataset's restaurants and, for Delhi,
+# Gurugram and Noida (served from Delhi, D-016).
+CITY_RADIUS_KM = 40.0
+
 
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     """Straight-line ("as the crow flies") distance between two points, in km."""

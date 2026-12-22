@@ -50,6 +50,9 @@ class User(TimestampMixin, Base):
     # A password HASH (never the password). NULL for evaluation users.
     password_hash: Mapped[str | None] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(default=True)
+    # Every access token carries the version it was issued with. Logout adds
+    # 1, which makes every earlier token of this user invalid at once (D-031).
+    token_version: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
 
     profile: Mapped["UserProfile | None"] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
@@ -95,6 +98,12 @@ class UserProfile(TimestampMixin, Base):
     diet: Mapped[Diet | None] = mapped_column(db_enum(Diet, "diet"))
     city: Mapped[City | None] = mapped_column(db_enum(City, "city"))
     default_budget_paise: Mapped[int | None] = mapped_column(Integer)
+    # Real allergies the dataset cannot check (fish, sesame, ...), as the
+    # canonical words of UNSUPPORTED_ALLERGEN_SYNONYMS. Kept, never dropped:
+    # policy P12 needs them to refuse to call any dish safe for this person.
+    untracked_allergens: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default=text("'[]'")
+    )
     # Extension point for "preference memory" (good-to-have): favourite
     # cuisines, spice tolerance... Free-form JSON until a feature needs a
     # real schema; nothing here is used for safety decisions.
@@ -123,7 +132,8 @@ class UserAllergen(Base):
 
     A row per allergen, not a JSON list, so the database can check every value
     and queries can join on it. Allergens the dataset cannot track (fish,
-    sesame...) are rejected by the services before they get here (P12).
+    sesame...) cannot be stored here; they go to
+    ``UserProfile.untracked_allergens`` (policy P12).
     """
 
     __tablename__ = "user_allergens"

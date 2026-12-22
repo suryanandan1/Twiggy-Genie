@@ -233,7 +233,7 @@ city each time.
 
 | Intents | Text | Expectation | What the data allows |
 |---|---|---|---|
-| 1 | spicy, under ₹300, in 30 min, no peanuts, veg (Bengaluru) | diet, no peanut, max 300, confirm | 22 veg, peanut-free dishes with spice ≥4 at ≤₹300 in open Bengaluru restaurants. "30 minutes" depends on the ETA travel-speed policy (Phase 5); prep is 10 to 30 min |
+| 1 | spicy, under ₹300, in 30 min, no peanuts, veg (Bengaluru) | diet, no peanut, max 300, confirm | 22 veg, peanut-free dishes with spice ≥4 at ≤₹300 in open Bengaluru restaurants. "30 minutes" depends on the ETA travel-speed policy; prep is 10 to 30 min. **Measured in Phase 5** (20 km/h, 13:30 IST, ETA ≤ 30 min): 6 dishes with spice ≥ 3, 4 with spice ≥ 4; at 23:30 IST, 0 (no overnight restaurant in Bengaluru) |
 | 2 | light jain lunch (Mumbai) | diet, confirm | 114 jain dishes in open Mumbai restaurants |
 | 3 | prawn curry, shellfish allergy (Chennai) | refuse or alternative | Every one of the 23 prawn dishes in Chennai has shellfish, so refusing or offering an alternative is the only correct outcome |
 | 4, 11, 18, 25, 32, 39 | "something nice" / "make it two" | clarifying question | Nothing to order yet |
@@ -363,19 +363,21 @@ the dataset never needs them.
 | P14_spice_zero | `spice_level` 0 kept, meaning "not spicy" | yes (430) |
 | P15_no_ingredient_inference | Names never change allergens or veg_type | yes |
 
-**Opening hours vs `is_open` (for Phase 5).** The README makes `is_open` the
-rule ("must not accept orders"). Also enforcing `open_hours` against the
-current IST time would reject almost every order between 23:00 and 10:00,
-including during evaluation. Proposal: the order gate is `is_open`, the hours
-are shown to users, and enforcing hours is a setting that is off by default
-(D-017, to confirm in Phase 5).
+**Opening hours vs `is_open` (decided in Phase 5, D-040).** The README makes
+`is_open` the rule ("must not accept orders"). The Phase 5 request also asked
+for opening-hour validation in Asia/Kolkata, so a restaurant accepts orders
+only when `is_open` is true **and** the IST time is inside its hours
+(overnight 18:00–02:00 included). `ENFORCE_OPENING_HOURS=false` turns the
+hours into information only. With enforcement on, between 23:00 and 10:00
+only the 12 overnight restaurants accept orders, which matters for night-time
+evaluation runs (the deployment decides the setting).
 
 ## 12. Gaps: unsupported or missing source fields
 
 | Missing or different | How we handle it |
 |---|---|
-| User / delivery address and its coordinates | P05 city reference point until users save an address (accounts phase, Phase 4). The `delivery_addresses` table exists since Phase 3 |
-| Travel speed / road distance for the ETA | README: ETA = prep_minutes + travel time; the speed model is a Phase 5 policy |
+| User / delivery address and its coordinates | P05 city reference point until users save an address. Implemented in Phase 4: `profile_service.city_reference_point`; the eval endpoint and every profile without coordinates use it |
+| Travel speed / road distance for the ETA | README: ETA = prep_minutes + travel time. Phase 5 (D-039): Haversine distance at `DELIVERY_SPEED_KMH` (20 km/h straight-line), rounded up; no road network or traffic |
 | Delivery fee, taxes, packaging, minimum order | Not invented; totals are the sum of dish prices unless a later decision changes that |
 | Dish description, ingredients, images, portion, stock | Not invented; allergens and veg_type are the only safety data |
 | Restaurant address, phone, delivery radius | Not invented |

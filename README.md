@@ -5,10 +5,16 @@ An AI-powered food delivery platform built for the **AccioJob India AI Open
 either through Twiggy's own web agent or through any external MCP-compatible
 AI client connected to Twiggy's remote MCP server at `/mcp`.
 
-> **Status: Phase 2 complete (official dataset prepared).** The backend and
-> frontend start, `/health` and `/ready` work, and the official dataset is
-> downloaded, verified, validated and normalised. Ordering features arrive in
-> later phases; see [`docs/PROGRESS.md`](docs/PROGRESS.md).
+> **Status: Phase 5 complete (catalogue search and ETA).** Done so far:
+> - the backend and frontend start; `/health` and `/ready` work;
+> - the official dataset is verified and seeded into a 15-table database;
+> - users can register, log in, log out and manage their food profile;
+> - `POST /api/eval/token` issues isolated evaluation users;
+> - restaurant and dish search, menus, delivery ETA and opening hours
+>   (Asia/Kolkata), with the user's diet, allergens and budget enforced.
+>
+> Carts and ordering, MCP and the agent arrive in later phases; see
+> [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## What it will do
 
@@ -29,7 +35,7 @@ AI client connected to Twiggy's remote MCP server at `/mcp`.
 backend/      FastAPI app (Python 3.12), Alembic migrations, pytest suites
 frontend/     React + Vite + TypeScript + Material UI, Vitest suites
 data/         official dataset (raw/, downloaded) and generated files (processed/)
-evals/        evaluation results (Phase 9)
+evals/        evaluation results (evaluation phase)
 docs/         progress, decisions, walkthrough, API contract, testing, evaluation
 scripts/      check.ps1 (run every check locally), PostgreSQL init script
 .github/      CI workflow
@@ -78,7 +84,7 @@ Then create the database and start the API:
 ```powershell
 cd backend
 .\.venv\Scripts\Activate.ps1   # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-alembic upgrade head           # creates/updates backend\twiggy_dev.db (15 tables)
+alembic upgrade head           # creates/updates backend\twiggy_dev.db (15 tables, 2 migrations)
 uvicorn app.main:app --reload  # http://localhost:8000
 ```
 
@@ -111,6 +117,41 @@ refuses to run on a database that is not migrated, on processed files that
 do not match `manifest.json`, and on production without
 `--allow-production`. The data model is described in
 [`ARCHITECTURE.md`](ARCHITECTURE.md#2d--database-model-phase-3).
+
+**Try the accounts API** (server running, catalogue seeded). Full reference
+with curl examples: [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md).
+
+```powershell
+# An evaluation user (the challenge's required endpoint)
+$body  = @{ diet = "veg"; allergens = @("peanuts"); city = "Gurugram"; budget = 500 } | ConvertTo-Json
+$token = (Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/eval/token -ContentType "application/json" -Body $body).token
+Invoke-RestMethod -Uri http://localhost:8000/api/profile -Headers @{ Authorization = "Bearer $token" }
+
+# A normal account
+$reg = @{ name = "Asha Rao"; email = "asha@example.com"; password = "mango lassi at noon"; city = "Bengaluru" } | ConvertTo-Json
+$me  = Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/auth/register -ContentType "application/json" -Body $reg
+$me.user
+```
+
+Tokens are signed with `JWT_SECRET` from `.env`. The development default is
+fine locally; production refuses to start with it.
+
+**Try the catalogue** (no login needed; with a token the profile's diet,
+allergens, budget, city and address are applied and cannot be weakened):
+
+```powershell
+Invoke-RestMethod http://localhost:8000/api/cities | Select-Object -ExpandProperty items
+# Veg, peanut-free, spicy, at most Rs 300 and 30 minutes, in Bengaluru
+$q = "city=Bengaluru&diet=veg&exclude_allergens=peanut&min_spice=3&max_price=300&max_eta_minutes=30&sort=eta"
+(Invoke-RestMethod "http://localhost:8000/api/dishes?$q").items | Select-Object id, name, price, spice_level, eta_minutes
+# The same search as the evaluation user above (its profile adds the rules)
+Invoke-RestMethod "http://localhost:8000/api/restaurants/R001/menu" -Headers @{ Authorization = "Bearer $token" }
+```
+
+Results depend on the time of day: restaurants are closed outside their
+opening hours (Asia/Kolkata) unless `ENFORCE_OPENING_HOURS=false`. ETA =
+preparation time + straight-line distance at `DELIVERY_SPEED_KMH` (20 km/h
+by default); details in [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md#eta-model).
 
 ### 3. Frontend (in a second terminal)
 

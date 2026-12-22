@@ -24,7 +24,7 @@ intents end to end** and reports:
    wall-clock latency.
 4. Score each run automatically from database state and tool traces.
 
-## Metric definitions (draft, finalised in Phase 9)
+## Metric definitions (draft, finalised in the evaluation phase)
 
 | Metric | Definition |
 |---|---|
@@ -42,7 +42,7 @@ The **40 official sample intents** ship with the dataset
 normalised form is `data/processed/intents.json`. Each has a `profile`
 (diet, allergens, city, optional budget), a `text` and an `expect` object.
 The eight `expect` keys and what the data allows for each intent are
-analysed in `docs/DATASET.md` section 8. The evaluation itself is Phase 9.
+analysed in `docs/DATASET.md` section 8. The evaluation itself is a later phase.
 
 ## Results
 

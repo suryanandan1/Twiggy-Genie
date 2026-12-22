@@ -138,6 +138,86 @@ def db_session(migrated_engine: Engine) -> Iterator[Session]:
         connection.close()
 
 
+@pytest.fixture
+def served_catalog(migrated_engine: Engine) -> Iterator[dict[str, tuple[float, float]]]:
+    """COMMITS a small catalogue for API tests, and removes it afterwards.
+
+    API tests go through the real app, whose own sessions commit, so the
+    rolled-back ``db_session`` trick cannot be used. This fixture inserts the
+    restaurants below, yields each served city's expected reference point
+    (the mean of its restaurants' coordinates, policy P05), and afterwards
+    deletes every user (profiles, allergens and addresses cascade) and these
+    restaurants, so other tests still see an empty database.
+
+    Pune deliberately has NO restaurant: it is a valid city that is not served.
+    """
+    from sqlalchemy import delete
+
+    from app.models import Restaurant, User
+    from tests.api_support import API_TEST_RESTAURANTS, expected_reference_points
+    from tests.db_factory import add_restaurant
+
+    with Session(migrated_engine) as session:
+        for restaurant_id, city, lat, lng in API_TEST_RESTAURANTS:
+            add_restaurant(session, restaurant_id, city=city, lat=lat, lng=lng)
+        session.commit()
+    try:
+        yield expected_reference_points()
+    finally:
+        with Session(migrated_engine) as session:
+            session.execute(delete(User))
+            ids = [row[0] for row in API_TEST_RESTAURANTS]
+            session.execute(delete(Restaurant).where(Restaurant.id.in_(ids)))
+            session.commit()
+
+
+@pytest.fixture
+def api(served_catalog: dict[str, tuple[float, float]], client: TestClient) -> TestClient:
+    """A test client for the real app, with the test catalogue committed."""
+    return client
+
+
+@pytest.fixture
+def catalog(migrated_engine: Engine) -> Iterator[None]:
+    """COMMITS the Phase 5 test catalogue (tests/catalog_support.py) and
+    removes it, and every user, afterwards."""
+    from sqlalchemy import delete
+
+    from app.models import Dish, Restaurant, User
+    from tests.catalog_support import DISH_IDS, RESTAURANT_IDS, add_test_catalog
+
+    with Session(migrated_engine) as session:
+        add_test_catalog(session)
+        session.commit()
+    try:
+        yield
+    finally:
+        with Session(migrated_engine) as session:
+            session.execute(delete(User))
+            session.execute(delete(Dish).where(Dish.id.in_(DISH_IDS)))  # allergens cascade
+            session.execute(delete(Restaurant).where(Restaurant.id.in_(RESTAURANT_IDS)))
+            session.commit()
+
+
+@pytest.fixture
+def set_now(app: FastAPI) -> Callable[[Any], None]:
+    """Freeze the app's clock: ``set_now(ist(23, 30))``. Starts at 13:00 IST."""
+    from app.api.deps import get_now
+    from tests.catalog_support import AT_LUNCH
+
+    def _set(moment: Any) -> None:
+        app.dependency_overrides[get_now] = lambda: moment
+
+    _set(AT_LUNCH)
+    return _set
+
+
+@pytest.fixture
+def cat(catalog: None, set_now: Callable[[Any], None], client: TestClient) -> TestClient:
+    """A client with the Phase 5 catalogue committed and the clock at 13:00 IST."""
+    return client
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     dispose_db()
     shutil.rmtree(_TEMP_DIR, ignore_errors=True)
