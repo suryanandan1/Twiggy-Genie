@@ -1,0 +1,2 @@
+intent_id,status,success,constraint_violations,tool_calls,model_calls,input_tokens,output_tokens,latency_ms,orders,cart_items,error
+1,error,False,,0,0,0,0,1635,0,0,timed out

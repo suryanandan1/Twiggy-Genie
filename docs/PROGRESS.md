@@ -1,5 +1,19 @@
 # Progress
 
+## Phase 10 review in progress (2026-12-24)
+
+The official dataset and preliminary evaluation runner are present. The
+runner's CSV export was repaired and checked with an offline error-path smoke
+run. Its task and safety scoring remains incomplete, so it must not be used
+to claim M6 results. No official intent was evaluated against Groq because no
+API key was available. Frontend unit tests passed (116 tests, thread pool).
+The complete backend suite was rerun outside the restricted sandbox and passed
+1,709 tests. After the matching Chromium headless browser was installed,
+Playwright passed 34 tests and intentionally skipped 2 duplicate checks.
+The earlier backend setup errors and browser startup failures were environment
+problems. The full mandatory requirement/security audit and live Groq
+evaluation remain incomplete; no Phase 10 completion is claimed.
+
 Status key: ⬜ not started · 🟨 in progress · ✅ done and tested · ⛔ blocked
 
 **Current phase: Phase 9 complete (2026-12-23): the web pages for everything built so far. Waiting for approval to start Phase 10 (evaluation). Before that: a Groq plan with a larger quota or another key is needed (open issue 6), and please check that the challenge rules allow a model other than Gemini (D-062). Also open: D-058; D-051 A, D, E and F.**

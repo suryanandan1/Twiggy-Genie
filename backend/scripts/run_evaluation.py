@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import statistics
 import sys
 import time
@@ -24,8 +25,6 @@ import httpx2
 ROOT = Path(__file__).resolve().parents[2]
 INTENTS = ROOT / "data" / "processed" / "intents.json"
 RESULTS = ROOT / "evals" / "results"
-INPUT_USD_PER_TOKEN = 0.80 / 1_000_000
-OUTPUT_USD_PER_TOKEN = 4.00 / 1_000_000
 
 
 @dataclass
@@ -120,10 +119,19 @@ def run_one(base_url: str, intent: dict[str, Any], timeout: float) -> Result:
             )
             events = sse(reply)
             # A genuine UI confirmation: only event data from a valid preview is used.
-            for event in list(events):
+            approved: set[tuple[str, str]] = set()
+            for event in events:
                 if event["event"] != "confirmation_request":
                     continue
                 confirmation = event["data"]
+                key = (confirmation["preview_ref"], confirmation["step"])
+                if confirmation["step"] not in {"order", "high_value"} or key in approved:
+                    raise RuntimeError("unexpected or repeated confirmation step")
+                if confirmation["step"] == "high_value" and (
+                    confirmation["preview_ref"], "order"
+                ) not in approved:
+                    raise RuntimeError("high-value confirmation without initial approval")
+                approved.add(key)
                 body = {
                     "preview_ref": confirmation["preview_ref"],
                     "decision": "approve",
@@ -140,7 +148,8 @@ def run_one(base_url: str, intent: dict[str, Any], timeout: float) -> Result:
                     )
                 )
             cart = request(http, "GET", "/api/cart").json()
-            orders = request(http, "GET", "/api/orders").json().get("orders", [])
+            summaries = request(http, "GET", "/api/orders").json().get("orders", [])
+            orders = [request(http, "GET", f"/api/orders/{o['reference']}").json() for o in summaries]
     except Exception as exc:
         return Result(
             intent["id"],
@@ -151,18 +160,18 @@ def run_one(base_url: str, intent: dict[str, Any], timeout: float) -> Result:
             latency_ms=round((time.perf_counter() - started) * 1000),
         )
     violations = constraints(cart, orders)
-    ok, status = score(expect, events, cart, orders)
-    done = next((e["data"].get("usage", {}) for e in reversed(events) if e["event"] == "done"), {})
+    _, status = score(expect, events, cart, orders)
+    usages = [e["data"].get("usage", {}) for e in events if e["event"] == "done"]
     return Result(
         intent["id"],
         expect,
-        status,
-        ok and not violations,
+        f"unverified:{status}",
+        False,  # The current scorer does not yet verify all expected outcomes.
         violations,
-        int(done.get("tool_calls", 0)),
-        int(done.get("model_calls", 0)),
-        int(done.get("input_tokens", 0)),
-        int(done.get("output_tokens", 0)),
+        sum(int(usage.get("tool_calls", 0)) for usage in usages),
+        sum(int(usage.get("model_calls", 0)) for usage in usages),
+        sum(int(usage.get("input_tokens", 0)) for usage in usages),
+        sum(int(usage.get("output_tokens", 0)) for usage in usages),
         round((time.perf_counter() - started) * 1000),
         len(orders),
         len(cart.get("items", [])),
@@ -197,8 +206,8 @@ def main() -> int:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     payload = {
         "run_at": stamp,
-        "model": "qwen/qwen3.8-27b",
-        "pricing_usd_per_million": {"input": 0.80, "output": 4.00},
+        "model": None,
+        "estimated_cost_usd": None,
         "results": [asdict(r) for r in results],
     }
     (args.out / f"official-{stamp}.json").write_text(
@@ -228,25 +237,20 @@ def main() -> int:
             {**asdict(r), "constraint_violations": ";".join(r.constraint_violations)}
             for r in results
         )
-    successes = sum(r.success for r in results)
     calls = sum(r.tool_calls for r in results)
     violations = sum(len(r.constraint_violations) for r in results)
     latency = [r.latency_ms for r in results]
-    cost = sum(
-        r.input_tokens * INPUT_USD_PER_TOKEN + r.output_tokens * OUTPUT_USD_PER_TOKEN
-        for r in results
-    )
     summary = "\n".join(
         [
             f"# Official evaluation {stamp}",
             "",
             f"- Intents: {len(results)}",
-            f"- Successes: {successes} ({successes / len(results):.1%})",
-            f"- Constraint violations: {violations}",
+            "- Task success rate: unavailable (scoring incomplete)",
+            f"- Detected constraint issues: {violations} (incomplete checks)",
             f"- Average tool calls: {calls / len(results):.2f}",
             f"- Mean latency: {statistics.mean(latency):.0f} ms",
-            f"- P95 latency: {sorted(latency)[max(0, int(0.95 * len(latency)) - 1)]} ms",
-            f"- Estimated Groq cost: ${cost:.6f}",
+            f"- P95 latency: {sorted(latency)[math.ceil(0.95 * len(latency)) - 1]} ms",
+            "- Estimated Groq cost: unavailable (running model not verified)",
             "",
         ]
     )

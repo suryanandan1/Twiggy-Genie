@@ -161,6 +161,37 @@ def test_timeouts_and_broken_connections(settings: Settings) -> None:
         assert caught.value.code == code
 
 
+def test_timeout_before_output_is_retried_with_backoff(
+    settings: Settings, waits: list[float]
+) -> None:
+    attempts = 0
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise httpx2.ReadTimeout("slow")
+        return _sse(_delta("stop", content="Hello"))
+
+    assert any(chunk.text == "Hello" for chunk in _run(settings, handler))
+    assert attempts == 3
+    assert waits == [1.0, 2.0]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"stop"}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"partial"}}]}\n\ndata: [DONE]\n\n',
+        'data: not-json\n\ndata: [DONE]\n\n',
+    ],
+)
+def test_incomplete_or_malformed_stream_is_not_success(settings: Settings, body: str) -> None:
+    with pytest.raises(LlmError) as caught:
+        _run(settings, lambda _request: httpx2.Response(200, text=body))
+    assert caught.value.code == "llm_unavailable"
+
+
 def test_no_key_means_no_client(make_settings: Callable[..., Settings]) -> None:
     assert build_llm(make_settings(groq_api_key="")) is None
     assert build_llm(make_settings(groq_api_key=KEY, groq_model="")) is None

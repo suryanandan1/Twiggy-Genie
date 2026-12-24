@@ -14,8 +14,11 @@ agent endpoints answer 503. Tests replace the ``Llm`` object instead.
 import asyncio
 import json
 import logging
+import math
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 
 import httpx2
@@ -136,8 +139,10 @@ class GroqLlm:
         elif self._model.startswith("openai/gpt-oss"):
             body["reasoning_effort"] = "low"  # these models cannot switch it off
         for attempt in range(MAX_WAITS + 1):
+            emitted = False
             try:
                 async for chunk in self._request(body):
+                    emitted = True
                     yield chunk
                 return
             except _RateLimitedError as limit:
@@ -146,7 +151,11 @@ class GroqLlm:
                     raise LlmError("llm_rate_limited", limit.wait_seconds) from None
                 await asyncio.sleep(limit.wait_seconds)
             except httpx2.TimeoutException:
-                raise LlmError("llm_timeout") from None
+                # Once output has escaped to the caller, replaying the stream
+                # could duplicate text or tool requests. Never retry then.
+                if emitted or attempt == MAX_WAITS:
+                    raise LlmError("llm_timeout") from None
+                await asyncio.sleep(float(2**attempt))
             except httpx2.HTTPError as exc:
                 logger.warning("Groq connection failed", extra={"error_type": type(exc).__name__})
                 raise LlmError("llm_unavailable") from None
@@ -163,10 +172,18 @@ class GroqLlm:
                 return
             calls: dict[int, dict[str, str]] = {}
             usage: dict[str, Any] = {}
+            completed = False
+            finished = False
             async for line in response.aiter_lines():
-                if not line.startswith("data:") or line.endswith("[DONE]"):
+                if not line.startswith("data:"):
                     continue
-                data = _json(line.removeprefix("data:"))
+                raw = line.removeprefix("data:").strip()
+                if raw == "[DONE]":
+                    completed = True
+                    break
+                data = _json(raw)
+                if not data:
+                    raise LlmError("llm_unavailable")
                 if data.get("error"):
                     yield _failure(response.status_code, data["error"])
                     return
@@ -178,7 +195,10 @@ class GroqLlm:
                         yield Chunk(text=delta["content"])
                     _collect(calls, delta.get("tool_calls") or [])
                     if choice.get("finish_reason"):
+                        finished = True
                         yield Chunk(finish=choice["finish_reason"])
+            if not completed or not finished:
+                raise LlmError("llm_unavailable")
             yield Chunk(
                 input_tokens=usage.get("prompt_tokens") or 0,
                 output_tokens=usage.get("completion_tokens") or 0,
@@ -232,9 +252,16 @@ def _json(text: str) -> dict[str, Any]:
 
 def _seconds(value: str | None) -> float:
     try:
-        return max(1.0, float(value or 10))
+        seconds = float(value or 10)
+        return max(1.0, seconds) if math.isfinite(seconds) else 10.0
     except ValueError:
-        return 10.0
+        try:
+            date = parsedate_to_datetime(value or "")
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=UTC)
+            return max(1.0, (date - datetime.now(UTC)).total_seconds())
+        except (ValueError, TypeError, OverflowError):
+            return 10.0
 
 
 def build_llm(settings: Settings) -> GroqLlm | None:

@@ -1,5 +1,25 @@
 # Testing
 
+Phase 10 review, 2026-12-24: `npm test -- --pool=threads --maxWorkers=2`
+passed 116 tests in 14 files. The default fork worker mode failed to start
+workers with `spawn EPERM` in this environment. A targeted backend run of
+`tests/unit/test_agent_llm.py`, `tests/security/test_dataset_injection.py`
+and `tests/unit/test_dietary.py` passed 91 tests. These results do not
+establish live Groq behavior or full security coverage.
+With a workspace SQLite database, `tests/security/test_mcp_security.py` and
+`tests/integration/test_mcp_protocol.py` also passed 91 tests in 54.08 s.
+`npm run test:e2e` could not start: process creation failed with `spawn EPERM`.
+The full backend run with `TEST_DATABASE_URL` pointing to a workspace SQLite
+file finished with 1,568 passed and 141 errors in 321.98 s. The displayed
+setup traceback showed permission denial in pytest's temporary directory;
+an attempted workspace `--basetemp` retry also received access denied. The
+The complete suite was rerun outside the restricted sandbox on 2026-12-24:
+**1,709 passed in 322.81 s**. This includes the cases that previously errored.
+After installing the matching Playwright Chromium headless shell, the full
+browser suite passed **34 tests, with 2 intentionally skipped**, in 3.3 min.
+Those skips avoid repeating a tablet-only check and a check of shared build
+files in the phone project. Browser tests use a stand-in model, not live Groq.
+
 > Results below are only ever copied from real test runs (rules 11 and 20).
 
 ## Strategy

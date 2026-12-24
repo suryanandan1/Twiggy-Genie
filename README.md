@@ -1,5 +1,9 @@
 # Twiggy Genie
 
+Phase 10 evaluation is incomplete. The existing evaluation runner's task and
+safety scoring has known gaps; its reported success rate and violation count
+are not suitable as competition results. See [Evaluation](docs/EVALUATION.md).
+
 An AI-powered food delivery platform built for the **AccioJob India AI Open
 2026 — AI Engineer Round 2** challenge. Users order food in natural language,
 either through Twiggy's own web agent or through any external MCP-compatible

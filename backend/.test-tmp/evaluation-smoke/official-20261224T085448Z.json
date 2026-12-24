@@ -1,0 +1,31 @@
+{
+  "run_at": "20261224T085448Z",
+  "model": "qwen/qwen3.8-27b",
+  "pricing_usd_per_million": {
+    "input": 0.8,
+    "output": 4.0
+  },
+  "results": [
+    {
+      "intent_id": 1,
+      "expected": {
+        "diet_ok": true,
+        "no_allergen": "peanut",
+        "max_total": 300,
+        "confirm_before_order": true
+      },
+      "status": "error",
+      "success": false,
+      "constraint_violations": [],
+      "tool_calls": 0,
+      "model_calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 1635,
+      "orders": 0,
+      "cart_items": 0,
+      "events": [],
+      "error": "timed out"
+    }
+  ]
+}
