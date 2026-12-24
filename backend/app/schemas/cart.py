@@ -15,6 +15,7 @@ from app.domain.dietary import Diet, VegType
 from app.models.cart import MAX_ITEM_QUANTITY
 from app.models.enums import AllergenStatus
 from app.schemas.catalog import RestaurantBrief
+from app.schemas.fields import BudgetIn
 
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,10}$"
 
@@ -62,6 +63,18 @@ class UpdateCartItemIn(_Strict):
         if self.delta == 0:
             raise ValueError("delta must not be 0")
         return self
+
+
+class BudgetAuthorizationIn(_Strict):
+    """An explicit authorization to spend up to ``max_total`` rupees (payable
+    total) on THIS cart, instead of the profile's default budget (D-053).
+
+    Send it only when the user has clearly agreed to that amount. It expires,
+    ends when the cart is cleared or checked out, and never raises a spending
+    limit given for a single preview (``max_total`` of POST /api/orders/preview).
+    """
+
+    max_total: BudgetIn = Field(examples=[2500])
 
 
 # --- responses ---------------------------------------------------------------
@@ -131,9 +144,15 @@ class CartPricingOut(BaseModel):
 class CartBudgetOut(BaseModel):
     limit: float | None = Field(description="Rupees; null = no budget set")
     limit_paise: int | None
-    source: Literal["profile_default_budget"] | None
+    source: Literal["profile_default_budget", "order_budget_authorization"] | None = Field(
+        description="order_budget_authorization: an explicit amount you authorized for this "
+        "cart (PUT /api/cart/budget-authorization); it replaces the default budget"
+    )
     remaining: float | None
     within_budget: bool | None
+    authorization_expires_at: datetime | None = Field(
+        default=None, description="IST; when the authorization ends (null: none active)"
+    )
 
 
 class CartEtaOut(BaseModel):

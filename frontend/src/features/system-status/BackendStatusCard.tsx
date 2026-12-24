@@ -58,7 +58,7 @@ export default function BackendStatusCard() {
           sx={{ alignItems: { xs: 'flex-start', sm: 'center' }, justifyContent: 'space-between' }}
         >
           <Box>
-            <Typography variant="overline" color="text.secondary">
+            <Typography variant="overline" color="textSecondary">
               System status
             </Typography>
             {/* aria-live: screen readers announce the status when it changes. */}
@@ -66,7 +66,7 @@ export default function BackendStatusCard() {
               {checking ? <CircularProgress size={18} aria-label="Checking" /> : null}
               <Chip label={label} color={color} size="small" />
             </Stack>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+            <Typography variant="body2" color="textSecondary" sx={{ mt: 1 }}>
               {detail}
             </Typography>
           </Box>

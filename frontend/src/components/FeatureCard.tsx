@@ -17,11 +17,11 @@ export default function FeatureCard({ icon, title, children }: FeatureCardProps)
         <Stack spacing={1.5}>
           <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', color: 'primary.main' }}>
             {icon}
-            <Typography variant="h6" component="h3" color="text.primary">
+            <Typography variant="h4" component="h2" color="textPrimary">
               {title}
             </Typography>
           </Stack>
-          <Typography variant="body2" color="text.secondary">
+          <Typography variant="body2" color="textSecondary">
             {children}
           </Typography>
         </Stack>

@@ -15,6 +15,9 @@ Rules the DATABASE enforces (not only the services):
    row (SQLAlchemy ``version_id_col``). A confirmation remembers the version
    it was issued for, so a cart edited after the preview is detected. The
    services "touch" the cart whenever its items change.
+5. **Budget authorization** (Phase 6B, D-053): the three
+   ``budget_authorized*`` columns are all set or all NULL, the amount is
+   positive and the expiry comes after the grant.
 """
 
 import uuid
@@ -58,6 +61,13 @@ class Cart(TimestampMixin, Base):
     )
     version: Mapped[int] = mapped_column(Integer)
     checked_out_at: Mapped[datetime | None] = mapped_column()
+    # An explicit, user-given order budget for THIS cart only (D-053): the
+    # payable total it may reach, replacing the profile's default budget
+    # until it expires or the cart is checked out. Never set implicitly
+    # (a large quantity is not an authorization). All three set, or none.
+    budget_authorized_paise: Mapped[int | None] = mapped_column(Integer)
+    budget_authorized_at: Mapped[datetime | None] = mapped_column()
+    budget_authorization_expires_at: Mapped[datetime | None] = mapped_column()
 
     user: Mapped["User"] = relationship(back_populates="carts", foreign_keys=[user_id])
     restaurant: Mapped["Restaurant | None"] = relationship()
@@ -76,6 +86,20 @@ class Cart(TimestampMixin, Base):
         CheckConstraint(
             "(status = 'checked_out') = (checked_out_at IS NOT NULL)",
             name="checked_out_has_timestamp",
+        ),
+        CheckConstraint(
+            "(budget_authorized_paise IS NULL) = (budget_authorized_at IS NULL) "
+            "AND (budget_authorized_paise IS NULL) = (budget_authorization_expires_at IS NULL)",
+            name="budget_authorization_complete",
+        ),
+        CheckConstraint(
+            "budget_authorized_paise IS NULL OR budget_authorized_paise > 0",
+            name="budget_authorization_positive",
+        ),
+        CheckConstraint(
+            "budget_authorization_expires_at IS NULL "
+            "OR budget_authorization_expires_at > budget_authorized_at",
+            name="budget_authorization_expires_after_grant",
         ),
         # Target of the composite foreign key from cart_items.
         UniqueConstraint("id", "restaurant_id"),

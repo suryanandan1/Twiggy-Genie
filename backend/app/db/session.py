@@ -15,6 +15,7 @@ The same code supports two databases:
 
 import logging
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from sqlalchemy import Engine, create_engine, event, text
@@ -105,6 +106,26 @@ def get_db_session() -> Iterator[Session]:
         yield session
     finally:
         session.close()
+
+
+# The same session outside FastAPI routes: ``with session_scope() as session:``
+session_scope = contextmanager(get_db_session)
+
+
+def begin_change(session: Session) -> None:
+    """Start the transaction of a change. Call it before adding or editing objects.
+
+    Only SQLite needs this. There, a transaction that has already read something
+    (the login check reads the user) cannot start to write once somebody else has
+    written: it fails at once with "database is locked", and the user would see a
+    500. Taking the write lock first makes the writers queue instead, for up to
+    ``busy_timeout``. PostgreSQL handles this case itself.
+    """
+    if session.get_bind().dialect.name != "sqlite":
+        return
+    session.commit()  # ends the transaction that has only read
+    session.execute(text("UPDATE users SET id = id WHERE 0"))  # no row; takes the write lock
+    session.expire_all()  # read again what may have changed while waiting
 
 
 def check_database_connection() -> bool:

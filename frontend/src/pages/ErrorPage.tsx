@@ -1,29 +1,34 @@
+import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
-import Container from '@mui/material/Container'
-import Stack from '@mui/material/Stack'
-import Typography from '@mui/material/Typography'
-import { isRouteErrorResponse, Link as RouterLink, useRouteError } from 'react-router'
+import { Link as RouterLink } from 'react-router'
 
-/** Shown for unknown URLs (404) and for unexpected errors while rendering a page. */
-export default function ErrorPage() {
-  const error = useRouteError()
-  const notFound = isRouteErrorResponse(error) && error.status === 404
+import EmptyState from '../components/EmptyState'
 
+/** Shown for unknown addresses and, with `failed`, when a page cannot load or render. */
+export default function ErrorPage({ failed = false }: { failed?: boolean }) {
   return (
-    <Container maxWidth="sm" sx={{ py: 10 }}>
-      <Stack spacing={2} sx={{ alignItems: 'flex-start' }}>
-        <Typography variant="h4" component="h1">
-          {notFound ? 'Page not found' : 'Something went wrong'}
-        </Typography>
-        <Typography color="text.secondary">
-          {notFound
-            ? 'The page you are looking for does not exist.'
-            : 'An unexpected error occurred. Please try again.'}
-        </Typography>
-        <Button variant="contained" component={RouterLink} to="/">
-          Back to home
-        </Button>
-      </Stack>
-    </Container>
+    <Box sx={{ width: '100%', maxWidth: 720, mx: 'auto', p: failed ? 3 : 0 }}>
+      <title>{`${failed ? 'Something went wrong' : 'Page not found'} · Twiggy Genie`}</title>
+      <EmptyState
+        isPage
+        title={failed ? 'Something went wrong' : 'Page not found'}
+        action={
+          failed ? (
+            // A full reload also fetches the app again, in case it was updated.
+            <Button variant="contained" onClick={() => window.location.assign('/')}>
+              Back to home
+            </Button>
+          ) : (
+            <Button variant="contained" component={RouterLink} to="/">
+              Back to home
+            </Button>
+          )
+        }
+      >
+        {failed
+          ? 'The page could not be shown. Your cart and orders are safe on the server.'
+          : 'The page you are looking for does not exist.'}
+      </EmptyState>
+    </Box>
   )
 }

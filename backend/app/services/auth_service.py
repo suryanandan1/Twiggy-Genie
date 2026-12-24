@@ -12,7 +12,7 @@ Security rules implemented here (not in the routes, not in prompts):
   the same time whether or not the email exists, and is rate limited;
 - logs carry user ids only: never emails, passwords, tokens or addresses.
 
-``user_from_token`` is shared with the MCP server (Phase 6), so REST and MCP
+``user_from_token`` is shared with the MCP server (Phase 7), so REST and MCP
 apply exactly the same checks.
 """
 
@@ -28,6 +28,7 @@ from app.core.errors import AppError
 from app.core.passwords import hash_password, needs_rehash, spend_verification_time, verify_password
 from app.core.rate_limit import RateLimiters
 from app.core.tokens import IssuedToken, TokenError, create_access_token, decode_access_token
+from app.db.session import begin_change
 from app.models import User
 from app.models.enums import AccountType
 from app.schemas.auth import AccountOut, RegisterRequest, TokenResponse
@@ -139,10 +140,10 @@ def register_user(
     if email_is_registered(session, request.email):
         raise EmailTakenError()
 
+    password_hash = hash_password(request.password)  # slow, so before taking any lock
+    begin_change(session)
     user = User(
-        account_type=AccountType.REGISTERED,
-        email=request.email,
-        password_hash=hash_password(request.password),
+        account_type=AccountType.REGISTERED, email=request.email, password_hash=password_hash
     )
     session.add(user)
     changes = ProfileUpdate.model_validate(
@@ -202,7 +203,9 @@ def login(
 
     limiters.login_failures.reset(failure_key)
     if needs_rehash(user.password_hash):
-        user.password_hash = hash_password(password)
+        new_hash = hash_password(password)
+        begin_change(session)
+        user.password_hash = new_hash
         session.commit()
     logger.info("login succeeded", extra={"user_id": str(user.id)})
     return token_response(user, settings)
@@ -210,6 +213,7 @@ def login(
 
 def logout(session: Session, user: User) -> None:
     """Revoke every token this user holds (on every device) at once."""
+    begin_change(session)
     user.token_version += 1
     session.commit()
     logger.info("user logged out", extra={"user_id": str(user.id)})

@@ -38,7 +38,13 @@ fix a cart that a closed restaurant or a new allergy made invalid. Reading
 the cart re-runs the same checks and lists what is wrong in ``issues``.
 
 The budget is the profile's default budget. Only the user can change it
-(PATCH /api/profile); no cart request field can raise it (D-048).
+(PATCH /api/profile); no cart request field can raise it (D-048). The one
+exception is an EXPLICIT budget authorization for this cart
+(``PUT /api/cart/budget-authorization``, D-053): a separate request that
+names an amount in rupees. It replaces the default budget for this cart
+only, expires (``BUDGET_AUTHORIZATION_TTL_SECONDS``), ends when the cart is
+cleared or checked out, and is never created by any other request: asking
+for a large quantity is not an authorization.
 """
 
 import logging
@@ -46,9 +52,9 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
-from sqlalchemy import select, update
+from sqlalchemy import case, literal, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.attributes import flag_modified
@@ -56,6 +62,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.db.session import begin_change
 from app.domain.dietary import suitable_diets
 from app.domain.dish_filter import DishCriteria, dish_rejection_reasons
 from app.domain.eta import (
@@ -65,7 +72,11 @@ from app.domain.eta import (
     InvalidCoordinatesError,
     cart_prep_minutes,
 )
-from app.domain.money import HIGH_VALUE_THRESHOLD_PAISE, paise_to_rupees
+from app.domain.money import (
+    HIGH_VALUE_THRESHOLD_PAISE,
+    decimal_rupees_to_paise,
+    paise_to_rupees,
+)
 from app.domain.pricing import EMPTY_CART_PRICING, CartPricing, FeePolicy, PriceLine, price_cart
 from app.models import (
     MAX_ITEM_QUANTITY,
@@ -80,6 +91,7 @@ from app.models import (
 from app.models.enums import CartStatus
 from app.schemas.cart import (
     AddCartItemIn,
+    BudgetAuthorizationIn,
     CartBudgetOut,
     CartEtaOut,
     CartIssue,
@@ -155,6 +167,9 @@ def _rupees(paise: int) -> str:
 # ---------------------------------------------------------------------------
 
 
+BudgetSource = Literal["profile_default_budget", "order_budget_authorization"]
+
+
 @dataclass
 class CartContext:
     user: User
@@ -165,6 +180,8 @@ class CartContext:
     settings: Settings
     eta: EtaModel
     fees: FeePolicy
+    budget_source: BudgetSource | None = None
+    budget_expires_at: datetime | None = None  # an authorization's expiry (UTC)
 
 
 def fee_policy(settings: Settings) -> FeePolicy:
@@ -176,19 +193,45 @@ def fee_policy(settings: Settings) -> FeePolicy:
     )
 
 
-def _context(user: User, settings: Settings, now: datetime) -> CartContext:
+def active_budget_authorization(cart: Cart | None, now: datetime) -> int | None:
+    """The cart's explicit budget authorization in paise, if it is still valid."""
+    if cart is None or cart.budget_authorized_paise is None:
+        return None
+    expires_at = cart.budget_authorization_expires_at
+    if expires_at is None or expires_at <= now:
+        return None
+    return cart.budget_authorized_paise
+
+
+def _context(
+    user: User, settings: Settings, now: datetime, cart: Cart | None = None
+) -> CartContext:
     profile = user.profile
+    budget = profile.default_budget_paise if profile else None
+    source: BudgetSource | None = "profile_default_budget" if budget is not None else None
+    expires_at = None
+    authorized = active_budget_authorization(cart, now)
+    if authorized is not None and cart is not None:
+        budget, source = authorized, "order_budget_authorization"
+        expires_at = cart.budget_authorization_expires_at
     return CartContext(
         user=user,
         # Availability is its own check (step 4), so the filter skips it.
         criteria=replace(catalog_service.profile_safety_criteria(user), include_unavailable=True),
         address=profile_service.default_address(user),
-        budget_paise=profile.default_budget_paise if profile else None,
+        budget_paise=budget,
         now=now,
         settings=settings,
         eta=catalog_service.eta_model(settings),
         fees=fee_policy(settings),
+        budget_source=source,
+        budget_expires_at=expires_at,
     )
+
+
+def checkout_context(user: User, settings: Settings, now: datetime, cart: Cart) -> CartContext:
+    """The same rules the cart applies, for preview and place_order."""
+    return _context(user, settings, now, cart)
 
 
 # ---------------------------------------------------------------------------
@@ -427,13 +470,23 @@ def _total_paise(session: Session, cart: Cart, ctx: CartContext) -> int:
     return _price(items, dishes, delivery, ctx).total_paise
 
 
-def _budget_message(pricing: CartPricing, budget_paise: int, *, would: bool) -> str:
+def budget_message(
+    pricing: CartPricing, budget_paise: int, source: BudgetSource | None, *, would: bool
+) -> str:
     verb = "would be" if would else "is"
-    return (
+    head = (
         f"The total {verb} {_rupees(pricing.total_paise)} (food {_rupees(pricing.subtotal_paise)}"
         f" + GST {_rupees(pricing.taxes_paise)} + delivery {_rupees(pricing.delivery_fee_paise)})"
-        f", above your budget of {_rupees(budget_paise)}. To spend more, raise your default "
-        "budget in your profile."
+    )
+    if source == "order_budget_authorization":
+        return (
+            f"{head}, above the budget of {_rupees(budget_paise)} you authorized for this "
+            "order. To spend more, authorize a higher amount explicitly."
+        )
+    return (
+        f"{head}, above your budget of {_rupees(budget_paise)}. To spend more, raise your "
+        "default budget in your profile, or explicitly authorize a budget for this order "
+        "(PUT /api/cart/budget-authorization)."
     )
 
 
@@ -512,7 +565,10 @@ def cart_out(session: Session, cart: Cart, ctx: CartContext) -> CartOut:
     within = None if budget is None else pricing.total_paise <= budget
     if within is False and budget is not None:
         issues.append(
-            CartIssue(code="budget_exceeded", message=_budget_message(pricing, budget, would=False))
+            CartIssue(
+                code="budget_exceeded",
+                message=budget_message(pricing, budget, ctx.budget_source, would=False),
+            )
         )
 
     eta = None
@@ -559,9 +615,12 @@ def cart_out(session: Session, cart: Cart, ctx: CartContext) -> CartOut:
         budget=CartBudgetOut(
             limit=paise_to_rupees(budget) if budget is not None else None,
             limit_paise=budget,
-            source="profile_default_budget" if budget is not None else None,
+            source=ctx.budget_source if budget is not None else None,
             remaining=paise_to_rupees(budget - pricing.total_paise) if budget is not None else None,
             within_budget=within,
+            authorization_expires_at=(
+                to_ist(ctx.budget_expires_at) if ctx.budget_expires_at is not None else None
+            ),
         ),
         eta=eta,
         requires_high_value_confirmation=pricing.total_paise > HIGH_VALUE_THRESHOLD_PAISE,
@@ -599,7 +658,16 @@ def _is_retryable(error: Exception) -> bool:
     return False
 
 
-def _with_retries[T](session: Session, user: User, attempt: Callable[[], T]) -> T:
+def _with_retries[T](
+    session: Session,
+    user: User,
+    attempt: Callable[[], T],
+    conflict: Callable[[], AppError] = CartConflictError,
+) -> T:
+    """Run ``attempt``; on a race (see ``_is_retryable``) roll back and retry.
+
+    After ``MAX_WRITE_ATTEMPTS`` races the client gets ``conflict()`` (409).
+    """
     for number in range(1, MAX_WRITE_ATTEMPTS + 1):
         try:
             return attempt()
@@ -611,14 +679,26 @@ def _with_retries[T](session: Session, user: User, attempt: Callable[[], T]) -> 
             if not _is_retryable(error):
                 raise
             if number == MAX_WRITE_ATTEMPTS:
-                logger.warning("cart write conflict, giving up", extra={"user_id": str(user.id)})
-                raise CartConflictError() from error
-            logger.info("cart write conflict, retrying", extra={"user_id": str(user.id)})
+                logger.warning("write conflict, giving up", extra={"user_id": str(user.id)})
+                raise conflict() from error
+            logger.info("write conflict, retrying", extra={"user_id": str(user.id)})
     raise AssertionError("unreachable")  # pragma: no cover
 
 
 def _invalidate_confirmations(session: Session, cart: Cart, stamp: datetime) -> None:
+    """Mark the cart's open confirmations as unusable (D-047).
+
+    The database requires ``invalidated_at >= created_at``. A confirmation
+    may carry a ``created_at`` slightly AFTER this request's clock reading:
+    the system clock stepped back (NTP), or another worker or host with a
+    clock a little ahead issued it. Writing ``stamp`` as-is would then break
+    that rule, and the non-retryable IntegrityError would turn every cart
+    change into a 500 until the clock caught up. So the later of the two
+    times is written; the rule itself stays exactly as strict.
+    """
     confirmations = OrderConfirmation.__table__
+    created_at = confirmations.c.created_at
+    now = literal(stamp, type_=created_at.type)  # UTC conversion, as for the column
     session.execute(
         update(confirmations)
         .where(
@@ -626,7 +706,7 @@ def _invalidate_confirmations(session: Session, cart: Cart, stamp: datetime) -> 
             confirmations.c.consumed_at.is_(None),
             confirmations.c.invalidated_at.is_(None),
         )
-        .values(invalidated_at=stamp)
+        .values(invalidated_at=case((created_at > now, created_at), else_=now))
     )
 
 
@@ -653,11 +733,11 @@ def _write(
             if stored is not None:
                 session.commit()
                 return CartMutation(CartOut.model_validate(stored), replayed=True)
-        ctx = _context(user, settings, now)
         if cart is None:
             cart = Cart(user_id=user_id, status=CartStatus.ACTIVE)
             session.add(cart)
             session.flush()
+        ctx = _context(user, settings, now, cart)
         total_before = _total_paise(session, cart, ctx)
 
         operation(session, cart, ctx)
@@ -670,6 +750,8 @@ def _write(
         session.flush()
         _invalidate_confirmations(session, cart, stamp)
 
+        # The operation may have changed the budget authorization itself.
+        ctx = _context(user, settings, now, cart)
         out = cart_out(session, cart, ctx)
         # Step 9: the complete payable total, compared with the budget. A
         # change that lowers the total is always allowed (it fixes things).
@@ -680,7 +762,11 @@ def _write(
                 out.pricing.subtotal_paise, out.pricing.taxes_paise, out.pricing.delivery_fee_paise
             )
             raise CartRuleError(
-                Problem("budget_exceeded", _budget_message(pricing, budget, would=True), 422)
+                Problem(
+                    "budget_exceeded",
+                    budget_message(pricing, budget, ctx.budget_source, would=True),
+                    422,
+                )
             )
         if idempotency is not None:
             idempotency_service.remember(
@@ -805,11 +891,33 @@ def _remove_op(item_id: int) -> Operation:
     return operation
 
 
-def _clear_op(session: Session, cart: Cart, _ctx: CartContext) -> None:
+def _set_authorization(cart: Cart, amount_paise: int | None, now: datetime, ttl: int) -> None:
+    if amount_paise is None:
+        cart.budget_authorized_paise = None
+        cart.budget_authorized_at = None
+        cart.budget_authorization_expires_at = None
+        return
+    cart.budget_authorized_paise = amount_paise
+    cart.budget_authorized_at = now
+    cart.budget_authorization_expires_at = now + timedelta(seconds=ttl)
+
+
+def _clear_op(session: Session, cart: Cart, ctx: CartContext) -> None:
     for item in list(cart.items):
         cart.items.remove(item)
     session.flush()  # lines first, then the cart row (composite FK, D-022)
     cart.restaurant_id = None
+    # Starting over ends an authorization given for the previous contents.
+    _set_authorization(cart, None, ctx.now, 0)
+
+
+def _authorize_op(amount_paise: int | None) -> Operation:
+    def operation(_session: Session, cart: Cart, ctx: CartContext) -> None:
+        _set_authorization(
+            cart, amount_paise, ctx.now, ctx.settings.budget_authorization_ttl_seconds
+        )
+
+    return operation
 
 
 # --- public functions (REST routes and, later, the MCP tools) ------------------
@@ -821,13 +929,14 @@ def get_cart(session: Session, user: User, settings: Settings, now: datetime) ->
     def attempt() -> Cart:
         cart = session.scalars(_active_cart_query(user.id)).one_or_none()
         if cart is None:
+            begin_change(session)
             cart = Cart(user_id=user.id, status=CartStatus.ACTIVE)
             session.add(cart)
             session.commit()  # a racing request may win: IntegrityError -> retry
         return cart
 
     cart = _with_retries(session, user, attempt)
-    return cart_out(session, cart, _context(user, settings, now))
+    return cart_out(session, cart, _context(user, settings, now, cart))
 
 
 def add_item(
@@ -883,3 +992,46 @@ def clear_cart(
 ) -> CartMutation:
     request = idempotency_service.build_request(idempotency_key, "cart.clear", None, {})
     return _write(session, user, settings, now, _clear_op, request)
+
+
+def authorize_budget(
+    session: Session,
+    user: User,
+    body: BudgetAuthorizationIn,
+    settings: Settings,
+    now: datetime,
+    idempotency_key: str | None = None,
+) -> CartMutation:
+    """Explicitly allow THIS cart a payable total up to ``body.max_total`` (D-053).
+
+    The only way to go above the default budget without editing the profile.
+    It counts as a cart change (version +1, open confirmations invalidated),
+    so a preview made under the old budget can never be used.
+    """
+    request = idempotency_service.build_request(
+        idempotency_key, "cart.authorize_budget", None, body.model_dump(mode="json")
+    )
+    amount = decimal_rupees_to_paise(body.max_total)
+    return _write(session, user, settings, now, _authorize_op(amount), request)
+
+
+def revoke_budget_authorization(
+    session: Session,
+    user: User,
+    settings: Settings,
+    now: datetime,
+    idempotency_key: str | None = None,
+) -> CartMutation:
+    """Go back to the profile's default budget for this cart."""
+    request = idempotency_service.build_request(
+        idempotency_key, "cart.revoke_budget_authorization", None, {}
+    )
+    return _write(session, user, settings, now, _authorize_op(None), request)
+
+
+# --- shared with the order service (app/services/order_service.py) ------------
+
+lock_active_cart = _lock_active_cart
+load_dishes = _load_dishes
+with_retries = _with_retries
+invalidate_confirmations = _invalidate_confirmations

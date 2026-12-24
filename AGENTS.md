@@ -40,7 +40,9 @@ MCP-compatible AI clients.
 - Alembic
 - Pydantic
 - Official Python MCP SDK
-- Gemini with manual tool calling
+- Groq (`qwen/qwen3.8-27b`) with manual tool calling. The brief named
+  Gemini; the user switched on 2026-12-23 because Google refused the free
+  tier. See `docs/DECISIONS.md` D-062.
 - React, Vite and TypeScript
 - Material UI
 - SSE

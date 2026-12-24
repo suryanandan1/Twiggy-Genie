@@ -511,14 +511,15 @@ def test_budget_uses_the_complete_payable_total(cat: TestClient) -> None:
     cart = ok(add(cat, token, MASALA_DOSA, 2))  # 298.00 including GST and delivery
     assert cart["budget"] == {
         "limit": 300.0, "limit_paise": 30_000, "source": "profile_default_budget",
-        "remaining": 2.0, "within_budget": True,
+        "remaining": 2.0, "within_budget": True, "authorization_expires_at": None,
     }  # fmt: skip
     response = add(cat, token, MASALA_DOSA, 1)  # food 360 is over, and so is the total
     assert response.status_code == 422
     assert error_code(response) == "budget_exceeded"
     assert response.json()["error"]["message"] == (
         "The total would be ₹424.00 (food ₹360.00 + GST ₹18.00 + delivery ₹46.00), above "
-        "your budget of ₹300.00. To spend more, raise your default budget in your profile."
+        "your budget of ₹300.00. To spend more, raise your default budget in your profile, "
+        "or explicitly authorize a budget for this order (PUT /api/cart/budget-authorization)."
     )
     after = view(cat, token)
     assert (lines(after), after["version"]) == ({MASALA_DOSA: 2}, cart["version"])
@@ -585,7 +586,7 @@ def test_no_budget_means_no_limit(cat: TestClient) -> None:
     cart = ok(add(cat, shopper(cat), EXPRESS_THALI, 10))
     assert cart["budget"] == {
         "limit": None, "limit_paise": None, "source": None, "remaining": None,
-        "within_budget": None,
+        "within_budget": None, "authorization_expires_at": None,
     }  # fmt: skip
 
 

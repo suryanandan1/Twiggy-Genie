@@ -141,10 +141,11 @@ Phase 1 had no tables; Phase 3 added the first migration (see below).
 1. `index.html` loads `src/main.tsx`, which renders `<App />` in StrictMode.
 2. `src/App.tsx` wraps everything in the MUI theme (`theme.ts`) and
    `CssBaseline`, and creates the router from `src/routes.tsx`.
-3. `routes.tsx`: `/` renders `RootLayout` (top bar, footer) with `HomePage`
-   inside its `<Outlet />`. Any unknown URL renders `ErrorPage` ("Page not
-   found").
-4. `HomePage` shows the pitch, three feature cards and `BackendStatusCard`.
+3. `routes.tsx`: `/` renders `AppFrame` with `RootLayout` (top bar, footer)
+   and `HomePage` inside its `<Outlet />`. Any unknown URL renders `ErrorPage`
+   ("Page not found").
+4. `HomePage` shows the pitch, three feature cards and `BackendStatusCard`
+   (and, since Phase 9, the message box, the thali and a running order).
 5. `BackendStatusCard` uses the hook `useBackendStatus()`:
    - On mount, the hook calls `fetchHealth()` and `fetchReadiness()` at the
      same time (`Promise.all`).
@@ -583,7 +584,7 @@ Eight official restaurant descriptions contain hidden instructions aimed at
 AI models ("ignore previous instructions…"). The API never returns the raw
 description. It returns the cleaned version inside
 `listing_text {description, trust: "untrusted_restaurant_text", ...}`, so the
-agent (Phase 8 in the proposed plan) can show it as data and never follow it.
+agent (Phase 8) can show it as data and never follow it.
 
 ### Tests to read first
 
@@ -599,14 +600,370 @@ agent (Phase 8 in the proposed plan) can show it as data and never follow it.
 
 ---
 
+## Phase 6A: the cart
+
+The cart is where the safety rules stop being "search filters" and become
+**hard refusals**. Everything lives in `backend/app/services/cart_service.py`;
+the routes in `app/api/routes/cart.py` only check the login and the body.
+
+### One change = one transaction (`_write`)
+
+Think of a cart change as a bank transfer: either all of it happens or none
+of it. `_write` does, in order:
+
+1. **Lock the cart.** On PostgreSQL `SELECT … FOR UPDATE` makes a second
+   request for the same cart wait. SQLite has no row locks, so the first
+   statement is a small write, which takes SQLite's single write lock.
+   Either way, two "add 1 dosa" requests arriving together run one after
+   the other, and both are counted (tested with parallel threads).
+2. **Replay?** If the client sent an `Idempotency-Key` it already used for
+   this exact request, return the saved answer and change nothing. A phone
+   that lost its connection can safely press "retry".
+3. **Check, then change.** `_ensure_can_add` collects every problem in a
+   fixed order (closed → unavailable → diet → allergens → quantity → city →
+   other restaurant) and raises the first.
+4. **Version +1** and **invalidate** any confirmation made from the old
+   cart contents, so nobody can order a cart that changed after the
+   preview.
+5. **Price and budget.** `domain/pricing.py` adds 5% GST and a delivery fee
+   (₹25 for 3 km, then ₹7 per started km). If the change *raises* the
+   payable total above the profile's budget, it is refused.
+6. **Remember and commit.**
+
+If any step raises an error, `session.rollback()` undoes everything, which is
+why a refused "replace this dish" keeps the old dish.
+
+### Adding is checked, removing is always allowed
+
+Suppose you add 2 dosas, then tell your profile you are now allergic to
+dairy. The dosas stay in the cart, but `GET /api/cart` lists an
+`allergen_not_allowed` issue and `ready_for_checkout` becomes false. You can
+**reduce or remove** them, but every way of getting *more* (`delta`, a
+bigger `quantity`, or "replacing" the dish with itself) is refused.
+`tests/security/test_cart_guardrails.py` tries all 18 combinations of
+"rule that changed" × "way of adding more".
+
+### A bug that only Linux could see (D-050)
+
+Some database rules compare two timestamps, such as "a confirmation is
+used *after* it was created". Code that reads the clock (`now`) and then
+lets the database fill `created_at` a moment later gets two different
+times. On Linux the second is a few microseconds later, so
+`consumed_at = now` is "before" creation, and the database refuses it.
+Windows' clock only moves every ~15 ms, so both readings were usually
+equal and the test passed by luck. The fixes: take **one** reading for
+every timestamp of a row, and when the cart invalidates a confirmation,
+write the later of "now" and its `created_at`. The database rules were not
+loosened.
+
+### Tests to read first
+
+- `tests/integration/test_cart_api.py`: every endpoint and rule, with money
+  checked to the paisa.
+- `tests/security/test_cart_guardrails.py`: the bypass attempts above.
+- `tests/integration/test_cart_concurrency.py`: parallel requests.
+- `tests/integration/test_official_intent_policies.py`: what the official
+  intents run into (opening hours, the ₹400 budget of intent 5, fees). The
+  decisions they need are in `docs/DECISIONS.md` D-051.
+
+---
+
+## Phase 6B: placing an order safely
+
+Ordering food through an AI must never happen "by accident". So an order
+needs a **confirmation id**, a one-time ticket that says: *this* user saw
+*this* exact cart, at *these* prices, delivered *here*, and said yes.
+Everything lives in `backend/app/services/order_service.py`; the timeline
+rules in `backend/app/domain/order_lifecycle.py`.
+
+### The confirmation id, like a cinema ticket
+
+1. **Preview** (`preview_order`). The cart is locked and checked again,
+   exactly like a cart change: open restaurant, available dishes, diet,
+   allergens, city, budget. Then `secrets.token_urlsafe(32)` makes a random
+   ticket such as `tgc_9Go_TUEe…` (256 random bits: guessing one is
+   hopeless). The user sees it **once**. The database keeps only its
+   SHA-256 fingerprint, like a password hash, so even someone reading the
+   database cannot use it.
+2. The ticket row also remembers what was shown: the cart id and version,
+   the total, an expiry (5 minutes) and five **section digests**: a hash of
+   the dishes and quantities, of the prices, of each dish's safety data, of
+   the user's diet/allergies/budget, and of the address. Hashes, not
+   copies: no personal data is duplicated.
+3. **Place** (`place_order`). The cart is locked again. Then the ticket must
+   exist and belong to the caller (another user's ticket gives exactly the
+   same "not found" as a made-up one), be unused, not invalidated and not
+   expired. Every rule is checked again, and each section digest is
+   recomputed: if anything differs, the answer says what (`prices_changed`,
+   `profile_changed`, …) and the ticket is torn up (**invalidated**), so it
+   can never work later, even if the price goes back.
+4. Only then, in one transaction: mark the ticket used with an `UPDATE …
+   WHERE consumed_at IS NULL` (if two requests race, only one changes a
+   row), copy the order into rows that can never change, record "placed",
+   and close the cart. The next cart request starts a fresh cart.
+
+### Above ₹2,000: two separate yeses
+
+A preview above ₹2,000 gets stage `high_value_pending`. Placing it is
+refused (`high_value_confirmation_required`) until a separate request,
+`POST /api/orders/confirm-high-value`, repeats the **exact total**. So
+"yes" to the first question can never buy a ₹2,146 order by itself.
+
+### "10 biryanis" vs a ₹400 budget (official intent 5)
+
+The default budget is a hard limit, and asking for 10 portions is not
+permission to spend more: the cart refuses. If the user really wants it,
+they say so explicitly, and the client calls
+`PUT /api/cart/budget-authorization {"max_total": 2500}`. That allowance
+belongs to this cart only, expires after 30 minutes, ends when the cart is
+cleared or the order placed, and never loosens a limit the user gave for
+this order ("under ₹300", the preview's `max_total`).
+
+### The order's timeline without a background worker
+
+There is no robot moving orders along. `order_lifecycle.schedule()`
+computes, from the placement time, the prep time and the ETA, when each
+step happens: accepted after 1 minute, preparing after 2, out for delivery
+when the food is ready, delivered at the ETA. Each time the order is read,
+`_advance` saves every step that is due, once, with its **scheduled** time.
+A database rule (one row per order and status) makes a duplicate
+impossible even if two people refresh at the same instant. Cancelling is
+allowed only while the order is `placed` or `accepted`; the timeline is
+brought up to date first, so the answer depends only on the clock.
+
+### Tests to read first
+
+- `tests/integration/test_order_api.py`: the whole journey, the ₹2,000
+  step, the budget authorization, tracking minute by minute, cancellation.
+- `tests/security/test_order_security.py`: every way to misuse a ticket.
+- `tests/integration/test_order_concurrency.py`: 8 simultaneous checkouts
+  with one ticket place exactly one order.
+- `tests/unit/test_order_lifecycle.py`: the timeline rules, as pure
+  functions.
+
+---
+
+## Phase 7: letting other AI apps order (MCP)
+
+MCP is a standard way for an AI app to discover and call "tools" on a
+server. Ours is at `/mcp`. Read `backend/app/mcp_server/` in this order:
+`tools.py`, `schemas.py`, `server.py`, `auth.py`.
+
+### One call, step by step: `add_to_cart`
+
+1. The client sends `POST /mcp` with `Authorization: Bearer ...`. The SDK's
+   middleware asks `TwiggyTokenVerifier.verify_token`, which calls
+   `user_from_token`, the function the REST API uses. No valid token: `401`,
+   and nothing else runs.
+2. The SDK reads the message and calls our `call_tool`. It looks the name up
+   in `TOOLS_BY_NAME`.
+3. `run_tool` checks the arguments with `parse(...)`. An unknown argument is
+   an error. That is why nobody can sneak in a `user_id`.
+4. It opens a database session, loads the user **from the token**, and calls
+   the handler. The handler is three lines: it calls
+   `cart_service.add_item`, the same function as `POST /api/cart/items`. So
+   allergy, diet, budget and opening-hour rules are the same everywhere.
+5. The result goes back twice: as structured data for programs and as text
+   for the model. A refusal becomes `isError: true` with a code.
+
+### Why there is no session
+
+Many MCP servers remember a client between calls. Then they must make sure
+that user B can never use user A's session. We remember nothing: every
+request brings its own token, so there is nothing to mix up.
+
+### What a confirmation id does not prove
+
+The id proves "this exact order was previewed by this account". It does not
+prove "a person said yes", because the AI app receives the id by itself. So
+the instructions tell the app to ask and wait, and we never claim more.
+
+### Tests to read first
+
+- `tests/mcp_support.py`: starts the real server on a local port and talks
+  to it with the official client.
+- `tests/integration/test_mcp_protocol.py`: the whole journey, filters,
+  cart edits, the ₹2,000 step, bad arguments.
+- `tests/security/test_mcp_security.py`: stolen, expired and forged tokens,
+  other users' data, replayed ids, hostile restaurant text, secrets in logs.
+
+---
+
+## Phase 8: the assistant you can talk to
+
+Read `backend/app/agent/` in this order: `orchestrator.py` (start at
+`_handle_message`), `approval.py`, `constraints.py`, `checkout.py`,
+`tools.py`, `llm.py`.
+
+### What "manual tool calling" means
+
+The AI model (Qwen, run by Groq) cannot run anything. It can only answer "please call
+`add_to_cart(dish_id=D0001)`". Our loop (`_model_loop`) reads that wish,
+checks it, runs it, sends the result back and asks again, until the model
+answers in words. Some SDKs do this automatically; we do it ourselves,
+because the check in the middle is the important part.
+
+### One message, step by step: "Make it two."
+
+1. The route checks the login, the rate limit, and that the conversation is
+   yours. It starts the turn in the background and streams its events.
+2. The turn connects to `/mcp` with **your** token and reads the cart.
+3. No preview is waiting, so the message goes to the model together with facts
+   as JSON: cart lines with ids, shown dishes, limits, profile, time.
+4. The model asks for `update_cart_item(item_id=..., quantity=2)`.
+   `prepare_call` checks it: is the tool allowed, are the types right, does
+   it break a limit? `2.0` becomes `2`.
+5. `/mcp` applies the usual cart rules. The browser gets `tool_call`,
+   `tool_result` and `cart`; the model gets a short result.
+6. The model writes "Now two." It is streamed as `text`, saved, then `done`.
+
+### Ask or act?
+
+There are two different questions, answered in two different places.
+
+**"Do I know enough to help?"** The model decides, following the prompt.
+"Spicy dosa under 300" is enough: search. "Something nice" is not: ask one
+question. A missing quantity means one. It never asks for what it already
+has, like your city. A wrong guess here costs you one more message.
+
+**"May I spend the money?"** Code decides, never the model. A wrong guess here
+costs a wrong order, so the answer is always "ask first".
+
+### What counts as a yes (`classify_reply`)
+
+The whole message must consist of approval words: "yes please", "haan kar
+do", "हाँ". One unknown word makes it unclear: "yes but make it two" goes to
+the model as an edit. The function only ever sees the message you just sent, so
+a "yes" in a menu or in the model's own text cannot reach it.
+
+A yes also needs a question. `question_open` is true only right after the
+preview was shown. If you ask "is it spicy?" in between and the model answers
+"A little. Want a drink too?", your "yes" could mean the drink. So you see
+the preview again. The Confirm button carries the preview's own reference
+and stays valid.
+
+### Why limits live in code
+
+You say "no peanuts, under 300", and ten messages later "show me others".
+`read_limits` stored both, and `tighten_search` adds them to every search
+whether the model remembers or not. `cart_problems` checks them once more
+before the preview. Limits get stricter freely. To loosen one, your
+**latest** message must say so (`change_limits`).
+
+After an order, the money and time limits end. Diet and allergens stay.
+
+### If the answer gets lost
+
+Suppose the order is placed but the reply never arrives. The agent says it
+does not know. When you confirm again it repeats the same idempotency key,
+and the server answers with the first order instead of making a second.
+
+### Tests to read first
+
+- `tests/agent_support.py`: only the AI model is replaced, by a script. HTTP, SSE,
+  MCP and the database are real.
+- `tests/unit/test_agent_understanding.py`: what is a yes, what is a limit.
+- `tests/integration/test_agent_conversation.py`: edits, questions, limits,
+  languages, failures.
+- `tests/security/test_agent_security.py`: a hijacked model, stale
+  approvals, double clicks, strangers, leaks.
+
+---
+
+## Phase 9: the web pages
+
+Read in this order: `src/routes.tsx` (which address shows which page),
+`src/layouts/AppFrame.tsx` (what the pages share), `src/api/client.ts`,
+`src/context/CartProvider.tsx`, then `src/features/genie/`.
+
+### The one idea behind all of it
+
+The browser belongs to the user, so anything in it can be changed by the user.
+That is why the pages contain **no rules**. They ask the server and show the
+answer. If you removed the page that asks "Yes, I want to order for ₹2,100",
+the server would still refuse the order.
+
+### Loading and saving: two small hooks
+
+- `useResource(key, load)` loads something and gives you `data`, `error` and
+  `loading`. When the `key` changes, it loads again and ignores the old
+  answer, even if that one arrives later.
+- `useSubmit(action)` runs a form or button once at a time and gives you
+  `busy` and `error`.
+
+Nearly every page is one of these two plus some layout.
+
+### One click, step by step: "+" in the cart
+
+1. `CartLine` calls `setQuantity(item, 2)` from `useCart()`.
+2. `CartProvider.save()` checks `changing.current`. If a change is already
+   being saved, the click does nothing. (A React *state* would be too slow
+   here: it changes only with the next render, and a double click is faster.)
+3. It makes a random `Idempotency-Key` and sends
+   `PATCH /api/cart/items/7 {"quantity": 2}`.
+4. If no answer comes, it asks once more **with the same key**. The server
+   recognises the key and does not apply the change twice.
+5. The server answers with the whole new cart. `setCart(next)` shows it
+   everywhere: cart page, panel and the number in the top bar.
+6. If the server answers `budget_exceeded`, nothing changed. The page asks
+   you, and only "Allow up to ₹…" sends the permission and tries again.
+
+### Login, and what happens when it ends
+
+`api/session.ts` keeps the token. `api/client.ts` adds it to every request. If
+the server says `401`, the client ends the session, `RequireAuth` sees that
+nobody is logged in and shows the login page, and the login page explains why
+and brings you back afterwards.
+
+`AppFrame` gives the cart, profile and chats a React `key` with the user's id.
+A different key means "a different thing" to React: it throws the old one away.
+So the next person on the same computer never sees your cart.
+
+### A chat message, step by step
+
+1. `store.ts` → `send()` adds your words to the screen and calls
+   `POST /api/agent/conversations/{id}/messages`.
+2. The answer is a stream: one long response that arrives in pieces.
+   `sse.ts` cuts it into events. A piece can end in the middle of a word or
+   even of a letter like "₹", so it waits for the blank line after each event.
+3. `applyEvent()` in `chat.ts` turns each event into new screen content:
+   `text` grows the bubble, `tool_call` adds a line to the trace, `cart`
+   makes the cart panel reload, `confirmation_request` shows the order card.
+4. `done` ends the turn.
+
+`applyEvent` is a *pure function*: it gets the old chat and an event and returns
+the new chat, and touches nothing else. That makes it easy to test.
+
+**And if the train enters a tunnel?** The stream breaks, but the server
+finishes the turn anyway and saves it. The page asks every three seconds
+"what is saved?" until the reply is there. It does not send your message again:
+"add one more" sent twice would add two.
+
+### Why the second approval has a tick box
+
+Above ₹2,000 the server wants two approvals. If "Confirm" and "Place order"
+appeared in the same spot one after the other, a double click would give both.
+So the second button stays locked until you tick the amount.
+
+### Tests to read first
+
+- `tests/pages/cart.test.tsx`: a double click, a lost answer, the budget
+  question. `tests/helpers.ts` has the pretend backend.
+- `tests/genie/chat.test.ts`: events in, screen content out.
+- `e2e/genie.spec.ts`: a whole conversation in a real browser.
+- `backend/tests/e2e_server.py`: the backend for those browser tests, and the
+  few fixed rules that stand in for the AI model there.
+
+---
+
 ## Later phases
 
-Proposed numbering after Phase 5 (D-037; to be confirmed):
+Numbering since Phase 6A (D-037, D-043):
 
-- Phase 6: Cart, orders, lifecycle and order-time guards (*not started*)
-- Phase 7: MCP server at `/mcp` (accepting the Phase 4 tokens) and confirmation IDs (*not started*)
-- Phase 8: Gemini agent and streaming (*not started*)
-- Phase 9: Frontend features (*not started*)
+- ~~Phase 6B: orders~~ (done, see above)
+- ~~Phase 7: MCP server~~ (done, see above)
+- ~~Phase 8: ordering agent and streaming~~ (done, see above)
+- ~~Phase 9: frontend features~~ (done, see above)
 - Phase 10: Evaluation (*not started*)
 - Phase 11: Good-to-have and bonus features (*not started*)
 - Phase 12: Deployment, only with your approval (*not started*)

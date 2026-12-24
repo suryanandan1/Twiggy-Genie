@@ -3,7 +3,7 @@ changes really stored in the database."""
 
 import hashlib
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -33,11 +33,18 @@ from tests.cart_support import (
 # --- confirmations ---------------------------------------------------------------
 
 
-def _confirmation(engine: Engine, cart: dict, *, consumed: bool = False) -> uuid.UUID:
+def _confirmation(
+    engine: Engine, cart: dict, *, consumed: bool = False, created: datetime | None = None
+) -> uuid.UUID:
     with Session(engine) as session:
         row = session.get(Cart, uuid.UUID(cart["id"]))
         assert row is not None
-        now = utc_now()
+        # ONE clock reading for every timestamp. Left to their defaults,
+        # created_at/updated_at would be read at flush time, a few
+        # microseconds AFTER ``now`` on a high-resolution clock (Linux, CI),
+        # so consumed_at = now < created_at would break the database rule
+        # "consumed_at >= created_at". (Windows' coarser clock hid it.)
+        now = created or utc_now()
         confirmation = OrderConfirmation(
             token_digest=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
             user_id=row.user_id,
@@ -46,6 +53,8 @@ def _confirmation(engine: Engine, cart: dict, *, consumed: bool = False) -> uuid
             cart_fingerprint="0" * 64,
             total_paise=cart["pricing"]["total_paise"],
             stage=ConfirmationStage.STANDARD,
+            created_at=now,
+            updated_at=now,
             expires_at=now + timedelta(minutes=10),
             consumed_at=now if consumed else None,
         )
@@ -109,6 +118,28 @@ def test_consumed_and_other_users_confirmations_are_untouched(
         row = session.get(OrderConfirmation, consumed)
         assert row is not None and row.invalidated_at is None  # an order already used it
     assert not _invalidated(migrated_engine, other)
+
+
+def test_confirmation_from_a_clock_ahead_is_still_invalidated(
+    cat: TestClient, migrated_engine: Engine
+) -> None:
+    """Regression (Phase 6A): a confirmation whose created_at is later than
+    the cart change's clock reading (clock stepped back, or a worker whose
+    clock runs ahead) made every cart change fail with a 500: the database
+    refused invalidated_at < created_at. Now invalidated_at = created_at."""
+    token = shopper(cat)
+    cart = ok(add(cat, token, MASALA_DOSA))
+    ahead = _confirmation(migrated_engine, cart, created=utc_now() + timedelta(seconds=30))
+    normal = _confirmation(migrated_engine, cart)
+    changed = ok(add(cat, token, MASALA_DOSA))
+    assert changed["version"] == cart["version"] + 1
+    with Session(migrated_engine) as session:
+        future = session.get(OrderConfirmation, ahead)
+        past = session.get(OrderConfirmation, normal)
+        assert future is not None and past is not None
+        assert future.invalidated_at == future.created_at  # never before creation
+        assert past.invalidated_at is not None
+        assert past.created_at <= past.invalidated_at < future.created_at
 
 
 # --- idempotency ------------------------------------------------------------------

@@ -27,7 +27,7 @@ argon2-cffi==25.1.0
 # the same on Windows and in slim Docker images. Latest on PyPI, 2026-12-22.
 tzdata==2026.6
 
-# Used from Phase 6 (MCP server) and Phase 7 (Gemini agent). Pinned now so
+# Used from Phase 7 (MCP server) and Phase 8 (ordering agent). Pinned now so
 # compatibility with FastAPI/Starlette is verified from the start.
 mcp==2.4.0
-google-genai==3.12.0
+httpx2==2.18.1

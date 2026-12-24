@@ -9,9 +9,9 @@ const router = createBrowserRouter(routes)
 
 export default function App() {
   return (
-    <ThemeProvider theme={theme}>
+    <ThemeProvider theme={theme} defaultMode="system">
       {/* CssBaseline: consistent, browser-independent base styles. */}
-      <CssBaseline />
+      <CssBaseline enableColorScheme />
       <RouterProvider router={router} />
     </ThemeProvider>
   )

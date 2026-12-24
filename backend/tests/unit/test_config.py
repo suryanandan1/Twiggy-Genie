@@ -11,8 +11,8 @@ SETTINGS_ENV_VARS = [
     "JWT_SECRET",
     "JWT_ALGORITHM",
     "ACCESS_TOKEN_EXPIRE_MINUTES",
-    "GEMINI_API_KEY",
-    "GEMINI_MODEL",
+    "GROQ_API_KEY",
+    "GROQ_MODEL",
     "FRONTEND_URL",
     "MCP_PUBLIC_URL",
     "MCP_INTERNAL_URL",
@@ -119,3 +119,52 @@ class TestNormalizeDatabaseUrl:
     def test_garbage_is_rejected(self) -> None:
         with pytest.raises(ValueError, match="not a valid database URL"):
             normalize_database_url("not a url")
+
+
+# --- .env.example stays in step with Settings (Phase 6A) --------------------------
+
+ENV_EXAMPLE = BACKEND_DIR.parent / ".env.example"
+# Variables in .env.example that are for docker-compose's PostgreSQL, not the app.
+COMPOSE_ONLY_VARS = {"POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"}
+
+
+def _documented_vars() -> set[str]:
+    import re
+
+    text = ENV_EXAMPLE.read_text(encoding="utf-8")
+    return set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]+)=", text, flags=re.MULTILINE))
+
+
+def test_env_example_documents_every_setting() -> None:
+    """Regression: the five cart settings (tax, delivery fee, idempotency TTL)
+    were missing. A new setting must be documented where people look."""
+    settings_vars = {name.upper() for name in Settings.model_fields}
+    assert settings_vars - _documented_vars() == set()
+    assert _documented_vars() - settings_vars == COMPOSE_ONLY_VARS
+
+
+def test_env_example_loads_and_matches_the_code_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: "LOG_FORMAT=" in .env.example made the backend refuse to
+    start after "Copy-Item .env.example .env" (README step 1)."""
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+    from_example = Settings(_env_file=ENV_EXAMPLE)  # type: ignore[call-arg]
+    defaults = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert from_example.log_format is None
+    assert from_example.effective_log_format == "text"
+    differing = {
+        name
+        for name in Settings.model_fields
+        if getattr(from_example, name) != getattr(defaults, name)
+    }
+    assert differing == {"cors_origins"}  # the example adds the Docker frontend (port 8080)
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("", None), ("  ", None), ("json", "json")])
+def test_empty_log_format_means_automatic(raw: str, expected: str | None) -> None:
+    assert Settings(_env_file=None, log_format=raw).log_format == expected  # type: ignore[call-arg]
+
+
+def test_invalid_log_format_is_still_refused() -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, log_format="xml")  # type: ignore[call-arg]

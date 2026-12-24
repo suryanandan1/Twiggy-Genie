@@ -372,13 +372,20 @@ def test_high_value_confirmed_stage_needs_a_timestamp(db_session: Session) -> No
         ),
         "ck_order_confirmations_high_value_confirmed_has_timestamp",
     )
+    # One clock reading for every timestamp of the row (D-050): since Phase 6B
+    # a CHECK requires high_value_confirmed_at >= created_at, and a value read
+    # before the row is flushed is earlier than a defaulted created_at on a
+    # microsecond clock (Linux), though usually equal on Windows.
+    now = utc_now()
     add_confirmation(
         db_session,
         user,
         cart,
         total,
         stage=ConfirmationStage.HIGH_VALUE_CONFIRMED,
-        high_value_confirmed_at=utc_now(),
+        high_value_confirmed_at=now,
+        created_at=now,
+        updated_at=now,
     )
 
 

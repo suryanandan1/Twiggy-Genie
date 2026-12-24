@@ -5,16 +5,37 @@ An AI-powered food delivery platform built for the **AccioJob India AI Open
 either through Twiggy's own web agent or through any external MCP-compatible
 AI client connected to Twiggy's remote MCP server at `/mcp`.
 
-> **Status: Phase 5 complete (catalogue search and ETA).** Done so far:
+> **Status: Phase 9 complete (web pages).** Done so far:
 > - the backend and frontend start; `/health` and `/ready` work;
-> - the official dataset is verified and seeded into a 15-table database;
+> - the official dataset is verified and seeded into a 16-table database;
 > - users can register, log in, log out and manage their food profile;
 > - `POST /api/eval/token` issues isolated evaluation users;
 > - restaurant and dish search, menus, delivery ETA and opening hours
->   (Asia/Kolkata), with the user's diet, allergens and budget enforced.
+>   (Asia/Kolkata), with the user's diet, allergens and budget enforced;
+> - a per-user cart: add, change, replace and remove dishes, with diet,
+>   Jain, allergen, quantity, delivery-city, opening-hours and budget rules
+>   enforced in the backend, exact pricing (GST + delivery fee), ETA and safe
+>   retries (`Idempotency-Key`);
+> - simulated orders: preview with a one-time confirmation id, a second
+>   confirmation above ₹2,000, placement that re-checks every rule, an
+>   explicit per-order budget authorization, history, live tracking
+>   (placed → accepted → preparing → out for delivery → delivered) and
+>   cancellation. No payment is ever taken.
 >
-> Carts and ordering, MCP and the agent arrive in later phases; see
-> [`docs/PROGRESS.md`](docs/PROGRESS.md).
+> - a remote MCP server at `/mcp`: 13 tools (all eight required ones) for any
+>   MCP client, authenticated per request with the user's bearer token.
+>
+> - an AI ordering agent (`/api/agent`) in English, Hindi and Hinglish
+>   that orders through the same `/mcp` tools, streams its replies, and can
+>   never approve an order itself.
+>
+> - the web pages: accounts, restaurants and menus, cart, checkout, order
+>   tracking, and a chat with streamed replies and visible tool calls, for
+>   phone, tablet and desktop, light and dark.
+>
+> The evaluation (Phase 10) comes next; see
+> [`docs/PROGRESS.md`](docs/PROGRESS.md). Open questions about the official
+> intents are in [`docs/DECISIONS.md`](docs/DECISIONS.md) (D-051).
 
 ## What it will do
 
@@ -23,7 +44,7 @@ AI client connected to Twiggy's remote MCP server at `/mcp`.
   order lifecycle (M2)
 - A real remote MCP server (Streamable HTTP, bearer auth per user) exposing
   eight ordering tools (M3)
-- A Gemini-powered conversational agent that orders through the same MCP
+- An AI-powered conversational agent that orders through the same MCP
   tools (M4)
 - Allergen, diet, budget and prompt-injection protection enforced in backend
   code, plus extra confirmation above ₹2,000 (M5)
@@ -33,7 +54,7 @@ AI client connected to Twiggy's remote MCP server at `/mcp`.
 
 ```
 backend/      FastAPI app (Python 3.12), Alembic migrations, pytest suites
-frontend/     React + Vite + TypeScript + Material UI, Vitest suites
+frontend/     React + Vite + TypeScript + Material UI, Vitest and Playwright suites
 data/         official dataset (raw/, downloaded) and generated files (processed/)
 evals/        evaluation results (evaluation phase)
 docs/         progress, decisions, walkthrough, API contract, testing, evaluation
@@ -60,7 +81,15 @@ Copy-Item .env.example .env
 ```
 
 The defaults work as they are: SQLite database, development secrets. **Never
-commit `.env`.**
+commit `.env`.** (`.env.local` is read too, and wins.)
+
+For the ordering agent, create a free key at https://console.groq.com, set
+`GROQ_API_KEY`, and restart the server. Try it with
+`python scripts\agent_chat.py` (in `backend\`, with the virtual environment
+active); add `--check` for an automatic check. The free plan allows about 100
+model requests a day and is slow when messages follow each other quickly. If
+the server does not run on port 8000, set `MCP_INTERNAL_URL` too: the agent
+reaches `/mcp` through it.
 
 ### 2. Backend
 
@@ -84,7 +113,7 @@ Then create the database and start the API:
 ```powershell
 cd backend
 .\.venv\Scripts\Activate.ps1   # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-alembic upgrade head           # creates/updates backend\twiggy_dev.db (15 tables, 2 migrations)
+alembic upgrade head           # creates/updates backend\twiggy_dev.db (16 tables, 5 migrations)
 uvicorn app.main:app --reload  # http://localhost:8000
 ```
 
@@ -153,6 +182,47 @@ opening hours (Asia/Kolkata) unless `ENFORCE_OPENING_HOURS=false`. ETA =
 preparation time + straight-line distance at `DELIVERY_SPEED_KMH` (20 km/h
 by default); details in [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md#eta-model).
 
+**Try the cart** (login required; between 10:00 and 23:00 IST most
+restaurants are open, outside those hours adds are `409 restaurant_closed`):
+
+```powershell
+$auth = @{ Authorization = "Bearer $token" }   # the evaluation user from above (Delhi)
+$dish = (Invoke-RestMethod "http://localhost:8000/api/dishes?sort=price&limit=1" -Headers $auth).items[0]
+$add  = @{ dish_id = $dish.id; quantity = 2 } | ConvertTo-Json
+$cart = Invoke-RestMethod -Method Post http://localhost:8000/api/cart/items -Headers $auth -ContentType "application/json" -Body $add
+$cart.pricing | Select-Object subtotal, taxes, delivery_fee, total   # rupees; *_paise fields are exact
+$cart.issues; $cart.ready_for_checkout
+```
+
+**Then order it** (simulated; nothing is paid or bought):
+
+```powershell
+$preview = Invoke-RestMethod -Method Post http://localhost:8000/api/orders/preview -Headers $auth -ContentType "application/json" -Body '{}'
+$preview.cart.pricing.total; $preview.stage; $preview.expires_at      # confirm with the user first
+$order = Invoke-RestMethod -Method Post http://localhost:8000/api/orders -Headers $auth -ContentType "application/json" -Body (@{ confirmation_id = $preview.confirmation_id } | ConvertTo-Json)
+(Invoke-RestMethod "http://localhost:8000/api/orders/$($order.reference)" -Headers $auth).timeline | Format-Table status, occurred_at
+```
+
+Orders above ₹2,000 need a second confirmation of the exact amount, and a
+cart above the default budget needs an explicit budget authorization
+(`PUT /api/cart/budget-authorization`); see
+[`docs/API_CONTRACT.md`](docs/API_CONTRACT.md#-orders-phase-6b).
+
+Every rule, error code and the `Idempotency-Key` header are in
+[`docs/API_CONTRACT.md`](docs/API_CONTRACT.md#-cart-phase-6-audited-in-phase-6a).
+Windows PowerShell 5.1 prints `₹` as `â¹` (a decoding quirk; the data is
+correct; see the tip there).
+
+**Use it from an AI client (MCP).** With the backend running:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\mcp_smoke.py    # from backend\: calls all eight required tools
+```
+
+[`docs/API_CONTRACT.md`](docs/API_CONTRACT.md#try-it-mcp-inspector-powershell)
+has the MCP Inspector commands and the configuration for Python, Claude Code
+and VS Code.
+
 ### 3. Frontend (in a second terminal)
 
 ```powershell
@@ -161,8 +231,18 @@ npm install
 npm run dev                    # http://localhost:5173
 ```
 
-The landing page shows a live **System status** card that calls `/health`
-and `/ready`.
+Open <http://localhost:5173>, create an account, and either browse the
+restaurants or tell the genie what you want. The backend must be running, with
+the dishes loaded (step 2); the genie also needs `GROQ_API_KEY`. If a page
+says that the server cannot be reached, look at the **System status** card at
+the bottom of the home page.
+
+Between 23:00 and 10:00 IST nearly all restaurants are closed. To try ordering
+at night, start the backend with `ENFORCE_OPENING_HOURS=false` in `.env`.
+
+If the backend runs elsewhere, copy `frontend\.env.example` to
+`frontend\.env.local` and change `VITE_API_BASE_URL`; the backend's
+`CORS_ORIGINS` must then contain the address of the page.
 
 ### 4. Run every check (lint, tests, build), as CI does
 
@@ -175,6 +255,8 @@ Or one at a time:
 ```powershell
 cd backend;  .\.venv\Scripts\python.exe -m pytest          # backend tests
 cd frontend; npm test                                      # frontend tests
+cd frontend; npx playwright install chromium               # once
+cd frontend; npm run test:e2e                              # browser tests (own servers, no key)
 ```
 
 ## Using PostgreSQL locally (optional, needs Docker)
@@ -217,5 +299,5 @@ Frontend: <http://localhost:8080> · Backend: <http://localhost:8000>
 ## Safety note
 
 This is a simulated platform. It never makes real payments or real food
-purchases. Secrets (JWT secret, Gemini API key) live only in the backend's
+purchases. Secrets (JWT secret, Groq API key) live only in the backend's
 environment and are never sent to the browser.

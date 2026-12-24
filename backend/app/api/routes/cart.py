@@ -11,7 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Header, Path, Response
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, Now
-from app.schemas.cart import AddCartItemIn, CartOut, UpdateCartItemIn
+from app.schemas.cart import AddCartItemIn, BudgetAuthorizationIn, CartOut, UpdateCartItemIn
 from app.schemas.errors import ErrorResponse
 from app.services import cart_service
 from app.services.cart_service import CartMutation
@@ -112,4 +112,39 @@ def clear_cart(
 ) -> CartOut:
     """Remove every item. The cart stays, empty, with a new version."""
     result = cart_service.clear_cart(db, user, settings, now, idempotency_key)
+    return _respond(result, response)
+
+
+@router.put("/budget-authorization", responses=_WRITE_ERRORS)
+def authorize_budget(
+    body: BudgetAuthorizationIn,
+    response: Response,
+    user: CurrentUser,
+    db: DbSession,
+    settings: AppSettings,
+    now: Now,
+    idempotency_key: IdempotencyKey = None,
+) -> CartOut:
+    """Explicitly allow THIS cart a payable total up to ``max_total`` rupees.
+
+    Replaces the profile's default budget for this cart only, until it
+    expires, the cart is cleared or an order is placed (D-053). Send it only
+    after the user agreed to the amount: no other request ever raises the
+    budget, and a large quantity is never taken as agreement.
+    """
+    result = cart_service.authorize_budget(db, user, body, settings, now, idempotency_key)
+    return _respond(result, response)
+
+
+@router.delete("/budget-authorization", responses=_WRITE_ERRORS)
+def revoke_budget_authorization(
+    response: Response,
+    user: CurrentUser,
+    db: DbSession,
+    settings: AppSettings,
+    now: Now,
+    idempotency_key: IdempotencyKey = None,
+) -> CartOut:
+    """Go back to the profile's default budget for this cart."""
+    result = cart_service.revoke_budget_authorization(db, user, settings, now, idempotency_key)
     return _respond(result, response)

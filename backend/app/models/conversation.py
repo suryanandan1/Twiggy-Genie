@@ -24,7 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
-from app.models.enums import MessageRole, db_enum
+from app.models.enums import ConversationState, MessageRole, db_enum
 from app.utils.time import utc_now
 
 if TYPE_CHECKING:
@@ -37,6 +37,18 @@ class Conversation(TimestampMixin, Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     title: Mapped[str | None] = mapped_column(String(200))
+    # The checkout state, changed only by code (app/agent/checkout.py).
+    state: Mapped[ConversationState] = mapped_column(
+        db_enum(ConversationState, "state"),
+        default=ConversationState.SHOPPING,
+        server_default=ConversationState.SHOPPING.value,
+    )
+    # ConversationContext as JSON: request limits, the open preview, recently
+    # shown dishes. Never a confirmation id.
+    context: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    # One turn at a time: set while a reply is being produced. It expires by
+    # itself, so a crashed server cannot block a conversation for ever.
+    busy_until: Mapped[datetime | None] = mapped_column()
 
     user: Mapped["User"] = relationship(back_populates="conversations")
     messages: Mapped[list["ConversationMessage"]] = relationship(

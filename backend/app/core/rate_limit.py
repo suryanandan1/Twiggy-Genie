@@ -12,7 +12,8 @@ Limits (configurable, see Settings and D-032):
   without letting a stranger lock a real user out of their account;
 - registration: per IP per hour;
 - POST /api/eval/token: per IP per minute, set high enough for automated
-  evaluation runs (about 40 tokens for the official intents).
+  evaluation runs (about 40 tokens for the official intents);
+- messages to the ordering agent: per USER per minute (each one costs money).
 
 Scope and limits of this design: counters live in this process's memory.
 With several server processes each keeps its own counters, and a restart
@@ -113,6 +114,7 @@ class RateLimiters:
     login_failures: SlidingWindowLimiter
     registrations: SlidingWindowLimiter
     eval_tokens: SlidingWindowLimiter
+    agent_messages: SlidingWindowLimiter
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "RateLimiters":
@@ -121,4 +123,5 @@ class RateLimiters:
             login_failures=SlidingWindowLimiter(settings.login_failures_per_account, 15 * 60),
             registrations=SlidingWindowLimiter(settings.registrations_per_hour, 60 * 60),
             eval_tokens=SlidingWindowLimiter(settings.eval_tokens_per_minute, 60),
+            agent_messages=SlidingWindowLimiter(settings.agent_messages_per_minute, 60),
         )

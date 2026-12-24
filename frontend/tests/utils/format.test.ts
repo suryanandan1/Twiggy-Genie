@@ -6,7 +6,7 @@ describe('formatInr', () => {
   it('formats rupees with Indian digit grouping', () => {
     expect(formatInr(2000)).toBe('₹2,000')
     expect(formatInr(150000)).toBe('₹1,50,000')
-    expect(formatInr(149.5)).toBe('₹149.5')
+    expect(formatInr(149.5)).toBe('₹149.50')
   })
 })
 

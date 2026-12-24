@@ -30,6 +30,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.db.session import begin_change
 from app.domain.dietary import normalize_allergens
 from app.domain.geography import CITY_RADIUS_KM, City, haversine_km
 from app.domain.money import decimal_rupees_to_paise, paise_to_rupees
@@ -244,6 +245,7 @@ def apply_profile_changes(session: Session, user: User, changes: ProfileUpdate) 
 def update_profile(session: Session, user: User, changes: ProfileUpdate) -> ProfileOut:
     """PATCH /api/profile: apply the changes in one transaction."""
     try:
+        begin_change(session)
         apply_profile_changes(session, user, changes)
         session.commit()
     except Exception:

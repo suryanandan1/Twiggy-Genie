@@ -5,6 +5,8 @@
 #
 # Needs: backend\.venv with requirements-dev.txt installed, and
 #        frontend\node_modules (run "npm install" in frontend\ once).
+#        The browser tests also need Chromium: run
+#        "npx playwright install chromium" in frontend\ once.
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -46,6 +48,14 @@ try {
     Invoke-Step 'Frontend: type-check (tsc)' { npm run typecheck }
     Invoke-Step 'Frontend: tests (vitest)' { npm test }
     Invoke-Step 'Frontend: production build (vite)' { npm run build }
+    # They order from the official catalogue, on a temporary database.
+    if (Test-Path '..\data\processed\dishes.json') {
+        Invoke-Step 'Browser tests (playwright)' { npm run test:e2e }
+    }
+    else {
+        Write-Host ""
+        Write-Host "==> Dataset not prepared: skipping the browser tests (run python scripts\fetch_dataset.py, then prepare_dataset.py)" -ForegroundColor Yellow
+    }
 }
 finally {
     Pop-Location

@@ -101,6 +101,13 @@ class OrderConfirmation(TimestampMixin, Base):
     # Set when the cart changes after the preview (D-047): the confirmation
     # can then never be used, and the agent can say why ("preview again").
     invalidated_at: Mapped[datetime | None] = mapped_column()
+    # A spending limit stated in THIS request ("under 300"), D-054. It can
+    # only tighten the budget, and the database refuses a total above it.
+    max_total_paise: Mapped[int | None] = mapped_column(Integer)
+    # SHA-256 of each part of what was previewed: {"cart": ..., "prices": ...,
+    # "menu": ..., "profile": ..., "address": ...} (D-052). No personal data,
+    # only digests; place_order recomputes them to say exactly what changed.
+    section_digests: Mapped[dict[str, str] | None] = mapped_column(JSON)
 
     user: Mapped["User"] = relationship(back_populates="confirmations")
     cart: Mapped["Cart"] = relationship()
@@ -133,6 +140,14 @@ class OrderConfirmation(TimestampMixin, Base):
         CheckConstraint(
             "(stage = 'high_value_confirmed') = (high_value_confirmed_at IS NOT NULL)",
             name="high_value_confirmed_has_timestamp",
+        ),
+        CheckConstraint(
+            "high_value_confirmed_at IS NULL OR high_value_confirmed_at >= created_at",
+            name="high_value_confirmed_after_creation",
+        ),
+        CheckConstraint(
+            "max_total_paise IS NULL OR (max_total_paise > 0 AND total_paise <= max_total_paise)",
+            name="total_within_request_limit",
         ),
         Index("ix_order_confirmations_user_id_expires_at", "user_id", "expires_at"),
     )
@@ -291,6 +306,9 @@ class OrderStatusEvent(Base):
 
     __table_args__ = (
         Index("ix_order_status_events_order_id_occurred_at", "order_id", "occurred_at"),
+        # The lifecycle never repeats a status, so each happens at most once:
+        # two simultaneous readers can never record the same transition twice.
+        UniqueConstraint("order_id", "status"),
     )
 
 

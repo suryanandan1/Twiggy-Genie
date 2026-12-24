@@ -17,6 +17,7 @@ themselves.
 """
 
 import logging
+from collections.abc import Iterable
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -107,17 +108,22 @@ async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
     )
 
 
-async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-    # Only the location, message and type are returned. The submitted value
-    # ("input") is left out so a password or token is never echoed back.
-    details = [
+def field_error_details(errors: Iterable[Any]) -> list[dict[str, str]]:
+    """Pydantic errors as safe details: location, message and type only. The
+    submitted value ("input") is left out so a password or token is never
+    echoed back. Shared by the REST API and the MCP server."""
+    return [
         FieldErrorDetail(
             field=".".join(str(part) for part in error.get("loc", ())),
             message=str(error.get("msg", "Invalid value")),
             type=str(error.get("type", "value_error")),
         ).model_dump()
-        for error in exc.errors()
+        for error in errors
     ]
+
+
+async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    details = field_error_details(exc.errors())
     return _error_response(
         request,
         status_code=422,

@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 DbSession = Annotated[Session, Depends(get_db_session)]
 
 # auto_error=False: we raise our own 401 in the standard error format.
-_bearer_scheme = HTTPBearer(
+bearer_scheme = HTTPBearer(
     auto_error=False,
     description="An access token from /api/auth/login, /api/auth/register or /api/eval/token.",
 )
@@ -88,7 +88,7 @@ ClientIp = Annotated[str, Depends(get_client_ip)]
 def get_current_user(
     db: DbSession,
     settings: AppSettings,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
 ) -> User:
     if credentials is None or not credentials.credentials:
         raise NotAuthenticatedError()
@@ -105,7 +105,7 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 def get_optional_user(
     db: DbSession,
     settings: AppSettings,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     request: Request,
 ) -> User | None:
     """For endpoints that also work without a login (the catalogue).

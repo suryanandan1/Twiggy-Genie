@@ -13,7 +13,7 @@ What one call does, in one database transaction:
 
 No cart is created: carts belong to one user id, so a new user can never see
 another evaluation user's cart. The token is the same kind of token as a
-logged-in user's and will be accepted by /mcp (Phase 6).
+logged-in user's and will be accepted by /mcp (Phase 7).
 """
 
 import logging

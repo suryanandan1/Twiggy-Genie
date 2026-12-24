@@ -17,8 +17,8 @@ def secure_production_values(**overrides: Any) -> dict[str, Any]:
         "database_url": f"postgresql://twiggy_app:{STRONG_DB_PASSWORD}@db.example.com:5432/twiggy",
         "jwt_secret": secrets.token_urlsafe(48),
         "jwt_algorithm": "HS256",
-        "gemini_api_key": "test-key-not-real",
-        "gemini_model": "gemini-test-model",
+        "groq_api_key": "test-key-not-real",
+        "groq_model": "test-model",
         "frontend_url": "https://twiggy.example.com",
         "mcp_public_url": "https://api.twiggy.example.com/mcp",
         "mcp_internal_url": "http://backend:8000/mcp",
@@ -59,11 +59,11 @@ def test_default_database_passwords_are_rejected(password: str) -> None:
         build(database_url=f"postgresql://twiggy:{password}@db.example.com/twiggy")
 
 
-def test_missing_gemini_credentials_are_rejected() -> None:
-    with pytest.raises(ValidationError, match="GEMINI_API_KEY is required"):
-        build(gemini_api_key="")
-    with pytest.raises(ValidationError, match="GEMINI_MODEL is required"):
-        build(gemini_model="")
+def test_missing_groq_credentials_are_rejected() -> None:
+    with pytest.raises(ValidationError, match="GROQ_API_KEY is required"):
+        build(groq_api_key="")
+    with pytest.raises(ValidationError, match="GROQ_MODEL is required"):
+        build(groq_model="")
 
 
 def test_plain_http_public_urls_are_rejected() -> None:
